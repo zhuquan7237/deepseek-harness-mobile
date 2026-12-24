@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -49,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.dsh.mobile.data.Conn
 import com.dsh.mobile.data.ToastMsg
 import com.dsh.mobile.ui.theme.LocalDsh
+import com.dsh.mobile.ui.theme.DshShape
 import kotlinx.coroutines.delay
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.Icons
@@ -59,7 +62,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.graphicsLayer
 
 /**
- * The ChatGPT-mobile component set: round surface-filled icon buttons, context
+ * The desktop-aligned component set: outlined icon buttons, context
  * pills, a floating dock, sheets with a drag handle. Everything lives on the
  * two measured tokens — canvas + `surface` — so screens stay flat and quiet.
  */
@@ -86,7 +89,7 @@ fun CircleButton(
     icon: ImageVector,
     label: String,
     modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
+    size: Dp = 48.dp,
     iconSize: Dp = 22.dp,
     enabled: Boolean = true,
     /** S2 顶栏合一：false = 裸图标不画圆底（返回/更多嵌进统一会话栏）。 */
@@ -99,7 +102,7 @@ fun CircleButton(
         modifier
             .pressEffect(interaction)
             .size(size)
-            .then(if (container) Modifier.clip(CircleShape).background(palette.surface) else Modifier)
+            .then(if (container) Modifier.clip(DshShape.control).background(palette.surface).border(1.dp, palette.divider, DshShape.control) else Modifier.clip(DshShape.control))
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -135,7 +138,8 @@ fun StatusPill(text: String, conn: Conn, modifier: Modifier = Modifier, onClick:
     val palette = LocalDsh.current
     Row(
         modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(DshShape.control)
+            .border(1.dp, palette.divider, DshShape.control)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .background(palette.surface)
             .padding(horizontal = 13.dp, vertical = 8.dp),
@@ -167,10 +171,10 @@ fun ContextPill(
     onMetaClick: (() -> Unit)? = null,
 ) {
     val palette = LocalDsh.current
-    val shape = RoundedCornerShape(22.dp)
+    val shape = DshShape.card
     Column(
         modifier
-            .then(if (bare) Modifier else Modifier.clip(shape).background(palette.surface))
+            .then(if (bare) Modifier else Modifier.clip(shape).background(palette.surface).border(1.dp, palette.divider, shape))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = if (bare) 4.dp else 14.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -337,7 +341,7 @@ fun Hairline(modifier: Modifier = Modifier) {
         modifier
             .fillMaxWidth()
             .height(1.dp)
-            .background(LocalDsh.current.surfaceHi.copy(alpha = 0.5f))
+            .background(LocalDsh.current.divider)
     )
 }
 
@@ -355,7 +359,7 @@ fun Pill(
     val background = when {
         danger -> palette.danger.copy(alpha = if (enabled) 0.16f else 0.07f)
         filled -> if (enabled) palette.primaryBtn else palette.surfaceHi
-        else -> palette.surfaceHi
+        else -> palette.surface
     }
     val foreground = when {
         danger -> palette.danger.copy(alpha = if (enabled) 1f else 0.38f)
@@ -364,8 +368,10 @@ fun Pill(
     }
     Box(
         modifier
-            .clip(RoundedCornerShape(999.dp))
+            .heightIn(min = 48.dp)
+            .clip(DshShape.control)
             .background(background)
+            .border(1.dp, if (danger) palette.danger.copy(alpha = 0.4f) else if (filled) Color.Transparent else palette.divider, DshShape.control)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
     ) {
@@ -383,16 +389,17 @@ fun PrimaryCta(
     icon: ImageVector,
     text: String,
     label: String = "",
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val palette = LocalDsh.current
     val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier
+        modifier
             .pressEffect(interaction, pressedScale = 0.96f)
-            .height(50.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(palette.accent)
+            .heightIn(min = 48.dp)
+            .clip(DshShape.card)
+            .background(palette.primaryBtn)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -401,10 +408,10 @@ fun PrimaryCta(
             .then(if (label.isNotBlank()) Modifier.semantics { contentDescription = label } else Modifier)
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
-        Icon(icon, contentDescription = null, tint = palette.onAccent, modifier = Modifier.size(19.dp))
-        Text(text, style = MaterialTheme.typography.bodyLarge, color = palette.onAccent)
+        Icon(icon, contentDescription = null, tint = palette.onPrimaryBtn, modifier = Modifier.size(19.dp))
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = palette.onPrimaryBtn)
     }
 }
 
@@ -417,6 +424,7 @@ fun FormField(
     onChange: (String) -> Unit,
 ) {
     val palette = LocalDsh.current
+    var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
         BasicTextField(
@@ -427,8 +435,10 @@ fun FormField(
             cursorBrush = SolidColor(palette.accent),
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(palette.surfaceHi)
+                .onFocusChanged { focused = it.isFocused }
+                .clip(DshShape.control)
+                .background(palette.surface)
+                .border(1.dp, if (focused) palette.focusRing else palette.outline, DshShape.control)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {
@@ -455,7 +465,7 @@ fun TextPromptDialog(
     var text by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        shape = DshShape.composer,
         containerColor = palette.surface,
         title = { Text(title, color = palette.textPrimary, style = MaterialTheme.typography.titleMedium) },
         text = {
@@ -513,7 +523,7 @@ fun ConfirmDialog(
     val palette = LocalDsh.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        shape = DshShape.composer,
         containerColor = palette.surface,
         title = { Text(title, color = palette.textPrimary, style = MaterialTheme.typography.titleMedium) },
         text = { Text(body, color = palette.textSecondary, style = MaterialTheme.typography.bodyMedium) },
