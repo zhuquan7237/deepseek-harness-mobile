@@ -120,6 +120,7 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
             .distinctBy(::workspaceKey).sortedBy { workspaceLabel(it).lowercase() }
     }
     val scopedSessions = remember(state.sessions, workspace) { filterWorkspace(state.sessions, workspace) }
+    val selectedPath = workspace?.let { key -> workspaces.firstOrNull { workspaceKey(it) == key } }
     val (testSessions, normalSessions) = remember(scopedSessions, searching) {
         if (searching) emptyList<SessionSummary>() to scopedSessions
         else scopedSessions.partition { TEST_SESSION_RE.containsMatchIn(it.title) }
@@ -182,7 +183,10 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
         PrimaryCta(
             icon = Icons.Outlined.Edit, text = "新建", label = "新建会话",
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            onClick = { repo.createSession() },
+            onClick = {
+                if (workspace != null && selectedPath == null) repo.toast("工作区已不可见，请重新选择")
+                else repo.createSession(selectedPath)
+            },
         )
         Hairline(Modifier.padding(top = 6.dp))
         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
@@ -196,8 +200,7 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
             ) {
                 Icon(Icons.Outlined.FolderOpen, null, tint = palette.textSecondary, modifier = Modifier.size(20.dp))
                 Text(
-                    workspace?.let { key -> workspaces.firstOrNull { workspaceKey(it) == key }?.let(::workspaceLabel) }
-                        ?: "全部工作区",
+                    selectedPath?.let(::workspaceLabel) ?: if (workspace == null) "全部工作区" else "工作区已不可见",
                     style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary,
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -654,7 +657,7 @@ private fun SessionRow(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 2.dp)
             .clip(DshShape.control)
-            .background(if (session.running) palette.selectedBg else palette.sidebarBg)
+            .background(if (session.running && connected) palette.selectedBg else palette.sidebarBg)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,

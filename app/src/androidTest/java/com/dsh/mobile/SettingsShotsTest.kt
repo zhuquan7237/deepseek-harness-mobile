@@ -29,7 +29,7 @@ class SettingsShotsTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
-    private val host = "http://10.0.2.2:17731"
+    private val host = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("isolatedDesktopBase").orEmpty().trimEnd('/')
 
     private fun http(method: String, path: String): JSONObject {
         val conn = URL("$host$path").openConnection() as HttpURLConnection
@@ -99,6 +99,7 @@ class SettingsShotsTest {
 
     @Test
     fun settingsShots() {
+        org.junit.Assume.assumeTrue("requires an explicitly isolated disposable desktop", host.isNotBlank())
         pairThroughUi()
         composeRule.waitUntil(30_000) { isConnected() }
         val repo = (composeRule.activity.application as DshApp).repo

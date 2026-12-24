@@ -22,30 +22,32 @@ PAGE = """<!doctype html>
 <title>假电脑端 · 配对</title>
 <style>
   *{box-sizing:border-box}
-  body{margin:0;height:100%;background:#11130F;color:#EEE9DC;
+  html{--bg:#ffffff;--fg:#0f1115;--sub:#50555c;--line:#e1e5ee;--dsw-alias-bg-layer-2:#ffffff;--dsw-alias-border-l3:#979da6;--dsw-alias-label-primary:#0f1115}
+  html[data-theme=dark]{--bg:#151517;--fg:#f9fafb;--sub:#cfd3d6;--line:#414245;--dsw-alias-bg-layer-2:#232324;--dsw-alias-border-l3:#81858c;--dsw-alias-label-primary:#f9fafb}
+  body{margin:0;height:100%;background:var(--bg);color:var(--fg);
        font:15px/1.6 -apple-system,system-ui,"PingFang SC",sans-serif}
   #root{display:flex;flex-direction:column;height:100%}
   header{padding:12px;padding-top:calc(12px + env(safe-area-inset-top));
-         border-bottom:1px solid #34392F;display:flex;gap:8px;align-items:center}
+         border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center}
   header b{font-size:15px}
-  .tag{margin-left:auto;font:600 11px ui-monospace;color:#D9B879;
-       border:1px solid rgba(217,184,121,.5);border-radius:5px;padding:2px 6px}
+  .tag{margin-left:auto;font:600 11px ui-monospace;color:var(--fg);
+       border:1px solid var(--line);border-radius:5px;padding:2px 6px}
   main{flex:1;overflow:auto;padding:22px 18px}
   h1{font-size:24px;font-weight:500;margin:0 0 8px}
-  p{color:#B9B9AA;font-size:13.5px;margin:0 0 18px}
-  label{display:block;font-size:11.5px;color:#96998B;margin:14px 0 6px}
-  input{width:100%;height:46px;border-radius:10px;border:1px solid #34392F;
-        background:#0D100C;color:#EEE9DC;padding:0 12px;font:15px ui-monospace}
+  p{color:var(--sub);font-size:13.5px;margin:0 0 18px}
+  label{display:block;font-size:11.5px;color:var(--sub);margin:14px 0 6px}
+  input{width:100%;height:46px;border-radius:10px;border:1px solid var(--line);
+        background:var(--bg);color:var(--fg);padding:0 12px;font:15px ui-monospace}
   button{margin-top:18px;width:100%;height:50px;border:0;border-radius:13px;
-         background:#D9B879;color:#24271F;font:600 16px -apple-system}
+         background:var(--fg);color:var(--bg);font:600 16px -apple-system}
   #sessions{display:none}
-  .row{display:flex;gap:10px;padding:14px 0;border-bottom:1px solid #34392F}
+  .row{display:flex;gap:10px;padding:14px 0;border-bottom:1px solid var(--line)}
   .dot{width:7px;height:7px;border-radius:50%;background:#9CBB99;margin-top:8px}
-  .t{font-size:14.5px}.s{font-size:12px;color:#96998B}
+  .t{font-size:14.5px}.s{font-size:12px;color:var(--sub)}
 </style></head>
 <body><div id="root">
-  <header><b>DeepSeek Harness</b><span class="tag">MOCK BRIDGE</span></header>
-  <main>
+  <header id="topbar"><b>DeepSeek Harness</b><span class="tag">MOCK BRIDGE</span></header>
+  <main id="view">
     <div id="pairing">
       <h1>配对这台手机</h1>
       <p>测试用假电脑端：只实现配对接口，用来验证 iOS 外壳的原生配对链路。</p>
@@ -67,6 +69,8 @@ PAGE = """<!doctype html>
   </main>
 </div>
 <script>
+  var savedTheme = localStorage.getItem("theme") || "dark";
+  document.documentElement.dataset.theme = savedTheme === "auto" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : savedTheme;
   var btn = document.getElementById('pair-go');
   btn.addEventListener('click', function () {
     var code = document.getElementById('pair-code').value.trim();

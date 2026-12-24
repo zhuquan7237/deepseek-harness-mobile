@@ -117,8 +117,11 @@ class BridgeApi(private val client: OkHttpClient) {
         return call("GET", "/mobile/sessions$suffix", token)
     }
 
-    suspend fun createSession(token: String): String =
-        call("POST", "/mobile/sessions", token, JSONObject()).optString("sessionId")
+    suspend fun createSession(token: String, cwd: String? = null): String {
+        val payload = JSONObject()
+        if (!cwd.isNullOrBlank()) payload.put("cwd", cwd)
+        return call("POST", "/mobile/sessions", token, payload).optString("sessionId")
+    }
 
     suspend fun history(token: String, sessionId: String, maxMessages: Int = 100): JSONObject =
         call("GET", "/mobile/sessions/${pathEnc(sessionId)}/history?maxMessages=$maxMessages", token)

@@ -46,4 +46,22 @@ class BridgeEnvelopeTest {
         assertTrue(Wire.needsLegacyRepair("https://m.zhuquan.xyz"))
     }
 
+
+    @Test fun newSessionCarriesSelectedWorkspaceOnlyWhenProvided() = runBlocking {
+        val bodies = mutableListOf<org.json.JSONObject>()
+        val api = BridgeApi(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("POST", request.method)
+            assertTrue(request.url.encodedPath.endsWith("/mobile/sessions"))
+            val buffer = okio.Buffer()
+            request.body!!.writeTo(buffer)
+            bodies.add(org.json.JSONObject(buffer.readUtf8()))
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200)
+                .message("fixture").body("""{"ok":true,"sessionId":"qa"}""".toResponseBody()).build()
+        }.build()).also { it.base = "https://relay.invalid/m/test" }
+        assertEquals("qa", api.createSession("test", "D:/Workspace/Alpha"))
+        assertEquals("qa", api.createSession("test"))
+        assertEquals("D:/Workspace/Alpha", bodies[0].getString("cwd"))
+        assertFalse(bodies[1].has("cwd"))
+    }
 }

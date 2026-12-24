@@ -18,6 +18,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -135,5 +138,17 @@ class CompanionHomeStyleTest {
             }
         }
         compose.onNodeWithText("night palette").assertIsDisplayed()
+    }
+
+    @Test fun workspaceMenuFiltersWithoutLosingAllSessions() {
+        home("light")
+        compose.onNodeWithText("全部工作区").performClick()
+        compose.onNodeWithText("D:/Projects/dsh-mobile").assertIsDisplayed().performClick()
+        compose.onAllNodesWithText("桌面与手机版界面统一").onFirst().assertIsDisplayed()
+        compose.onNodeWithText("SVG 鹈鹕骑车绘制").assertDoesNotExist()
+        shot("home-workspace")
+        compose.onNodeWithContentDescription("选择工作区").performClick()
+        compose.onNodeWithText("全部工作区").performClick()
+        compose.onAllNodesWithText("SVG 鹈鹕骑车绘制").onFirst().assertIsDisplayed()
     }
 }

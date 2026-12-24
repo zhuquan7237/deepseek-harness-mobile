@@ -46,4 +46,10 @@ class SessionPresentationTest {
         org.junit.Assert.assertEquals(listOf("d"), com.dsh.mobile.ui.filterWorkspace(items, "/mnt/Repo").map { it.sessionId })
         org.junit.Assert.assertEquals(items, com.dsh.mobile.ui.filterWorkspace(items, null))
     }
+
+    @org.junit.Test fun rootWorkspaceIsNotAnUnspecifiedPath() {
+        org.junit.Assert.assertEquals("/", com.dsh.mobile.ui.workspaceKey("/"))
+        org.junit.Assert.assertEquals("d:/", com.dsh.mobile.ui.workspaceKey("D:/"))
+        org.junit.Assert.assertNotEquals(com.dsh.mobile.ui.workspaceKey("/"), com.dsh.mobile.ui.workspaceKey(""))
+    }
 }

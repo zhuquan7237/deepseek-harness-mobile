@@ -41,7 +41,8 @@ class ModelsManagementTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
-    private val host = "http://10.0.2.2:17731"
+    private val isolatedHost = InstrumentationRegistry.getArguments().getString("isolatedDesktopBase").orEmpty()
+    private val host get() = isolatedHost.trimEnd('/')
     private val providerId = "mobiletest"
     private val providerLabel = "手机测试提供商"
 
@@ -52,11 +53,13 @@ class ModelsManagementTest {
 
     @Before
     fun quietMotion() {
+        org.junit.Assume.assumeTrue("requires an explicitly isolated disposable desktop", isolatedHost.isNotBlank())
         com.dsh.mobile.ui.Motion.animations = false
     }
 
     @After
     fun cleanUp() {
+        if (isolatedHost.isBlank()) return
         // whatever the test did, leave no fake provider behind
         val token = deviceToken()
         if (token != null) {

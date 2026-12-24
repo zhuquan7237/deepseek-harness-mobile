@@ -542,8 +542,9 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
             // 模型只留输入区那一个入口（顶栏不再重复显示模型）。
             ContextPill(
                 bare = true,
-                title = state.sessions.firstOrNull { it.sessionId == state.sessionId }?.title?.takeIf { it.isNotBlank() }
-                    ?.let { displayTitle(it) } ?: deviceTitle(state),
+                title = state.sessionTitle.takeIf { it.isNotBlank() }?.let(::displayTitle)
+                    ?: state.sessions.firstOrNull { it.sessionId == state.sessionId }?.title?.takeIf { it.isNotBlank() }
+                        ?.let(::displayTitle) ?: "会话",
                 meta = deviceTitle(state) + " · " + connMetaText(state),
                 metaDot = true,
                 metaConn = if (state.syncing && state.conn == Conn.ONLINE) Conn.CONNECTING else state.conn,
@@ -556,7 +557,7 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
             // 复用 createSession()：先打开新会话（不等网络），默认模型后台套上。
             // 评审 §6（2026-09-27）：裸 ＋ 与输入框的「添加附件」混淆——换成与列表页「新建」同款
             // Edit 图标，功能一眼可辨（附件入口保持在输入区上下文里）。
-            CircleButton(Icons.Outlined.Edit, "新建对话", container = true, size = 48.dp, iconSize = 22.dp) { repo.createSession() }
+            CircleButton(Icons.Outlined.Edit, "新建对话", container = true, size = 48.dp, iconSize = 22.dp) { repo.createSession(state.sessions.firstOrNull { it.sessionId == state.sessionId }?.cwd) }
             CircleButton(Icons.Outlined.MoreVert, "更多", container = true, size = 48.dp, iconSize = 22.dp) { showActions = true }
         }
         Hairline()
@@ -2899,7 +2900,9 @@ private fun Composer(
                     ) { onAddAttachment() }
                 }
                 // 模型：带提供商前缀（provider/模型），常显——先看得见在用什么模型
-                ComposerModelChip(state = state, onClick = onOpenModels, modifier = Modifier.weight(1f))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    ComposerModelChip(state = state, onClick = onOpenModels, modifier = Modifier.widthIn(max = 200.dp))
+                }
                 // 展开/收起：把输入框拉起到约半个屏幕，只在写长文时出现（第三批评审 P4）
                 if (composerExpanded || draft.isNotBlank()) {
                     CircleAction(
@@ -2908,7 +2911,7 @@ private fun Composer(
                         tint = palette.textSecondary,
                         contentDescription = if (composerExpanded) "收起输入框" else "展开输入框",
                         enabled = true,
-                        size = 32.dp,
+                        size = 48.dp,
                         iconSize = 16.dp,
                     ) { composerExpanded = !composerExpanded }
                 }

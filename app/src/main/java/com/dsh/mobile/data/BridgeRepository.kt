@@ -953,11 +953,11 @@ class BridgeRepository(context: Context) {
         }
     }
 
-    fun createSession() {
+    fun createSession(cwd: String? = null) {
         val token = _state.value.token ?: return
         scope.launch {
             try {
-                val id = api.createSession(token)
+                val id = api.createSession(token, cwd)
                 if (id.isBlank()) {
                     fail("session", "新建会话没有返回 id")
                     return@launch

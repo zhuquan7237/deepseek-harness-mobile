@@ -35,6 +35,10 @@ final class ShellController: NSObject, ObservableObject {
         conf.defaultWebpagePreferences.allowsContentJavaScript = true
         conf.allowsInlineMediaPlayback = true
         conf.mediaTypesRequiringUserActionForPlayback = []
+        // New companion profiles follow system like Desktop. Existing theme preference is untouched.
+        conf.userContentController.addUserScript(
+            WKUserScript(source: "(function(){try{if((location.pathname.endsWith('/mobile/')||location.pathname.endsWith('/mobile'))&&localStorage.getItem('theme')===null)localStorage.setItem('theme','auto')}catch(e){}})();", injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
         conf.userContentController.addUserScript(
             WKUserScript(source: Self.scanAffordanceScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         )
