@@ -74,11 +74,11 @@ struct SelfCheckView: View {
                 Text("iOS")
                     .font(.system(size: 11, weight: .semibold))
                     .tracking(0.8)
-                    .foregroundStyle(Ink.gold)
+                    .foregroundStyle(Ink.accent)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 4).stroke(Ink.gold.opacity(0.45), lineWidth: 0.6)
+                        RoundedRectangle(cornerRadius: 4).stroke(Ink.accent.opacity(0.45), lineWidth: 0.6)
                     )
             }
             Text("模拟器自检 · 环境、构建与网页端渲染")

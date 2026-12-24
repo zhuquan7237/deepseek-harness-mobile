@@ -81,12 +81,12 @@ struct PairingView: View {
             Text("DSH")
                 .font(.system(size: 13, weight: .semibold))
                 .tracking(1.4)
-                .foregroundStyle(Ink.gold)
+                .foregroundStyle(Ink.accent)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(Ink.gold.opacity(0.5), lineWidth: 0.8)
+                        .stroke(Ink.accent.opacity(0.5), lineWidth: 0.8)
                 )
             Text("Mobile · iOS")
                 .font(.system(size: 12.5))
@@ -123,9 +123,9 @@ struct PairingView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 54)
-            .background(Ink.gold)
-            .foregroundStyle(Color(hex: 0x24271F))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Ink.primary)
+            .foregroundStyle(Ink.onPrimary)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -183,9 +183,9 @@ struct PairingView: View {
                 }
                 .padding(14)
                 .background(Ink.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(Ink.divider.opacity(0.7), lineWidth: 0.8)
                 )
             }

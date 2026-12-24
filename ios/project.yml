@@ -42,7 +42,6 @@ targets:
           UIColorName: LaunchBackground
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        UIUserInterfaceStyle: Dark
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: 扫描电脑端的配对二维码，配对后即可连接你的电脑。
         NSLocalNetworkUsageDescription: 连接同一 Wi-Fi 下的电脑端 DeepSeek Harness。

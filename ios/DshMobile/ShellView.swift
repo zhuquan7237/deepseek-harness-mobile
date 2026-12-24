@@ -38,6 +38,9 @@ final class ShellController: NSObject, ObservableObject {
         conf.userContentController.addUserScript(
             WKUserScript(source: Self.scanAffordanceScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         )
+        conf.userContentController.addUserScript(
+            WKUserScript(source: Self.desktopPresentationScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
         webView = WKWebView(frame: .zero, configuration: conf)
         super.init()
         bridge.owner = self
@@ -175,6 +178,32 @@ final class ShellController: NSObject, ObservableObject {
 
     /// 网页端出现配对表单时，在右上角挂一颗原生「扫码配对」按钮——
     /// 这样解除绑定后回到网页配对页，也仍然能扫码，而不是只能手打。
+    // The bridge already exposes desktop tokens; presentation only, no pairing or state changes.
+    private static let desktopPresentationScript = """
+    (function(){
+      if (!document.getElementById('root') || !document.getElementById('topbar') ||
+          !document.getElementById('view') || document.getElementById('dsh-native-parity')) return;
+      var style = document.createElement('style');
+      style.id = 'dsh-native-parity';
+      style.textContent = [
+        '#root #topbar { border-bottom: 1px solid var(--dsw-alias-border-l2); }',
+        '#root button.icon { min-width:44px; min-height:44px; border-radius:8px; border-color:var(--dsw-alias-border-l2); }',
+        '#root #input { border-radius:16px; min-height:44px; }',
+        '#root #input:focus { border-color:var(--dsw-alias-brand-primary-new-colorprimary-new-color); }',
+        '#root button.send, #root button.stop { min-width:44px; min-height:44px; border-radius:12px; }',
+        '#root .msg.user .bubble { background:#edf3fe; color:#0f1115; border-radius:16px; max-width:88%; }',
+        'html[data-theme=dark] #root .msg.user .bubble { background:#283142; color:#f9fafb; }',
+        '#root .msg.assistant .bubble { border:0; background:transparent; padding-left:0; padding-right:0; }',
+        '#root .card, #root label.field input, #root label.field select { border-radius:12px; }',
+        '#root button.primary, #root button.ghost { min-height:44px; border-radius:8px; }',
+        '#root .row { min-height:48px; }',
+        '#root .bubble pre { border:1px solid var(--dsw-alias-border-l2); border-radius:8px; }',
+        '#root button:focus-visible, #root input:focus-visible { outline:2px solid var(--dsw-alias-brand-primary-new-colorprimary-new-color); outline-offset:1px; }'
+      ].join(' ');
+      document.head.appendChild(style);
+    })();
+    """
+
     private static let scanAffordanceScript = """
     (function(){
       function ensure(){
@@ -188,9 +217,8 @@ final class ShellController: NSObject, ObservableObject {
         btn.type = 'button';
         btn.textContent = '📷 扫码配对';
         btn.style.cssText = 'position:fixed;right:12px;top:calc(env(safe-area-inset-top,0px) + 54px);z-index:99999;'
-          + 'padding:9px 14px;border-radius:999px;border:1px solid rgba(217,184,121,.5);'
-          + 'background:rgba(25,28,22,.92);color:#D9B879;font:600 13px -apple-system,sans-serif;'
-          + 'box-shadow:0 6px 18px rgba(0,0,0,.45);-webkit-backdrop-filter:blur(8px)';
+          + 'padding:10px 14px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3);'
+          + 'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:500 14px -apple-system,sans-serif;min-height:44px';
         btn.addEventListener('click', function(){
           try { window.webkit.messageHandlers.dsh.postMessage({ type: 'scan' }); } catch (e) {}
         });
@@ -383,16 +411,16 @@ struct ShellView: View {
                         .font(.system(size: 14.5, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
-                        .background(Ink.gold)
-                        .foregroundStyle(Color(hex: 0x24271F))
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .background(Ink.primary)
+                        .foregroundStyle(Ink.onPrimary)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     Button("重新配对") { app.unpairLocally() }
                         .font(.system(size: 14.5, weight: .medium))
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
                         .foregroundStyle(Ink.textPrimary)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .stroke(Ink.divider, lineWidth: 0.8)
                         )
                 }

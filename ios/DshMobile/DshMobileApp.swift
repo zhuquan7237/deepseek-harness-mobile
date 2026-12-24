@@ -12,8 +12,7 @@ struct DshMobileApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .preferredColorScheme(.dark)
-                .tint(Ink.gold)
+                .tint(Ink.accent)
         }
     }
 }
@@ -143,17 +142,27 @@ enum AppConfig {
 // MARK: - 夜墨调色（与 Android DarkPalette 同源）
 
 enum Ink {
-    static let bg = Color(hex: 0x11130F)
-    static let surface = Color(hex: 0x191C16)
-    static let surfaceHi = Color(hex: 0x252920)
-    static let textPrimary = Color(hex: 0xEEE9DC)
-    static let textSecondary = Color(hex: 0xB9B9AA)
-    static let textTertiary = Color(hex: 0x96998B)
-    static let accent = Color(hex: 0xE28B79)
-    static let gold = Color(hex: 0xD9B879)
-    static let online = Color(hex: 0x9CBB99)
-    static let danger = Color(hex: 0xF08D83)
-    static let divider = Color(hex: 0x34392F)
+    // Desktop alias palette, adaptive UIColor for the native and web shell.
+    static let bg = adaptive(light: 0xFFFFFF, dark: 0x151517)
+    static let surface = adaptive(light: 0xFFFFFF, dark: 0x232324)
+    static let surfaceHi = adaptive(light: 0xF5F6F7, dark: 0x353638)
+    static let textPrimary = adaptive(light: 0x0F1115, dark: 0xF9FAFB)
+    static let textSecondary = adaptive(light: 0x50555C, dark: 0xCFD3D6)
+    static let textTertiary = adaptive(light: 0x64696F, dark: 0xADB2B8)
+    static let accent = adaptive(light: 0x356ACD, dark: 0x7AAAFF)
+    static let primary = adaptive(light: 0x0F1115, dark: 0xF9FAFB)
+    static let onPrimary = adaptive(light: 0xFFFFFF, dark: 0x151517)
+    static let gold = adaptive(light: 0x855B11, dark: 0xF7C56B) // warning only
+    static let online = adaptive(light: 0x177247, dark: 0x78D69C)
+    static let danger = adaptive(light: 0xB32630, dark: 0xFF9292)
+    static let divider = adaptive(light: 0xE1E5EE, dark: 0x414245)
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let h = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((h >> 16) & 255) / 255, green: CGFloat((h >> 8) & 255) / 255,
+                           blue: CGFloat(h & 255) / 255, alpha: 1)
+        })
+    }
 }
 
 extension Color {
