@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -19,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowUpward
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -29,6 +30,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import com.dsh.mobile.ui.theme.DshShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
@@ -126,7 +131,7 @@ fun UpdateSheet(state: AppState, repo: BridgeRepository, onDismiss: () -> Unit) 
                 buildString {
                     append("当前版本 ").append(state.version)
                     if (info.size > 0) append(" · 安装包 ").append("%.1f MB".format(info.size / 1048576.0))
-                    if (info.source.isNotBlank()) append(" · 来源 ").append(if (info.source == "github") "GitHub" else "m.zhuquan.xyz")
+                    if (info.source.isNotBlank()) append(" · 来源 ").append(if (info.source == "github") "GitHub" else runCatching { java.net.URI(info.apkUrl).host }.getOrNull().orEmpty().ifBlank { "中继镜像" })
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.textTertiary,
@@ -166,30 +171,67 @@ fun UpdateSheet(state: AppState, repo: BridgeRepository, onDismiss: () -> Unit) 
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-                Pill(
-                    text = if (state.updateProgress >= 0) "下载中…" else "下载并安装",
-                    filled = true,
-                    onClick = { if (state.updateProgress < 0) repo.downloadUpdate() },
-                )
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(palette.surfaceHi)
-                        .clickable { repo.openUpdatePage() }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(Icons.Outlined.OpenInNew, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(15.dp))
-                    Text("用浏览器打开", style = MaterialTheme.typography.bodySmall, color = palette.textPrimary)
-                }
-                if (state.updateProgress < 0) {
-                    Pill(text = "稍后", onClick = { repo.dismissUpdate(); onDismiss() })
-                }
+            if (state.updateReady) {
+                Text("安装包已下载并通过校验，可直接安装。", style = MaterialTheme.typography.labelSmall, color = palette.accent)
             }
+            UpdateActions(
+                ready = state.updateReady,
+                busy = state.updateBusy,
+                progress = state.updateProgress,
+                onPrimary = repo::downloadUpdate,
+                onBrowser = repo::openUpdatePage,
+                onLater = { repo.dismissUpdate(); onDismiss() },
+            )
             Spacer(Modifier.height(10.dp))
         }
+    }
+}
+
+/** Full-width primary action and balanced secondary actions; no clipping on narrow screens. */
+@Composable
+internal fun UpdateActions(
+    ready: Boolean,
+    busy: Boolean,
+    progress: Int,
+    onPrimary: () -> Unit,
+    onBrowser: () -> Unit,
+    onLater: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        UpdateAction(
+            text = when {
+                progress >= 0 -> "下载中"
+                busy -> "正在校验"
+                ready -> "安装"
+                else -> "下载并安装"
+            },
+            primary = true,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().testTag("update-primary"),
+            onClick = onPrimary,
+        )
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            UpdateAction("用浏览器打开", false, !busy, Modifier.weight(1f).fillMaxHeight().testTag("update-browser"), onBrowser)
+            UpdateAction("稍后", false, !busy, Modifier.weight(1f).fillMaxHeight().testTag("update-later"), onLater)
+        }
+    }
+}
+
+@Composable
+private fun UpdateAction(text: String, primary: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val palette = LocalDsh.current
+    Box(
+        modifier.heightIn(min = 48.dp)
+            .clip(DshShape.control)
+            .background(if (primary && enabled) palette.primaryBtn else if (primary) palette.surfaceHi else palette.surface)
+            .border(1.dp, if (primary && enabled) androidx.compose.ui.graphics.Color.Transparent else palette.divider, DshShape.control)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = MaterialTheme.typography.bodySmall,
+            color = if (!enabled) palette.textTertiary else if (primary) palette.onPrimaryBtn else palette.textPrimary,
+            textAlign = TextAlign.Center)
     }
 }
 

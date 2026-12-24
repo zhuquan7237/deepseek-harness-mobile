@@ -2,12 +2,18 @@ package com.dsh.mobile.data
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.AtomicFile
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -167,12 +173,14 @@ object Updater {
         val assets = json.optJSONArray("assets") ?: return null
         var apk = ""
         var size = 0L
+        var sha256 = ""
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
             val name = asset.optString("name")
             if (!name.endsWith(".apk", ignoreCase = true)) continue
             apk = asset.optString("browser_download_url")
             size = asset.optLong("size", 0L)
+            sha256 = asset.optString("digest").removePrefix("sha256:").takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }.orEmpty()
             break
         }
         if (version.isBlank() || apk.isBlank()) return null
@@ -180,31 +188,131 @@ object Updater {
             version = version,
             apkUrl = apk,
             notes = json.optString("body"),
+            sha256 = sha256,
             size = size,
             source = "github",
         )
     }
 
-    /** Streams the APK into the cache directory, verifying size and hash. */
+    /** Prevent untrusted version text from becoming an arbitrary file path. */
+    internal fun cacheVersion(version: String): String? =
+        version.trim().removePrefix("v").removePrefix("V")
+            .takeIf { it.length in 3..40 && it.matches(Regex("[0-9]+([.][0-9]+){1,5}")) }
+
+    private val cacheMutex = Mutex()
+
+    private fun updateDir(context: Context) = File(context.filesDir, "updates").apply { mkdirs() }
+    private fun updateFile(context: Context, info: UpdateInfo): File =
+        File(updateDir(context), "dsh-mobile-${cacheVersion(info.version) ?: throw BridgeException("E_UPDATE", "无效的版本号")}.apk")
+
+    internal fun digest(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { stream ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = stream.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun signatures(info: PackageInfo): Set<String> {
+        val certs = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
+        return certs.orEmpty().map { it.toCharsString() }.toSet()
+    }
+
+    /** A partial, wrong version, wrong package, or differently signed file is never installable. */
+    @Suppress("DEPRECATION")
+    private fun verified(context: Context, info: UpdateInfo, file: File): Boolean = runCatching {
+        if (!file.isFile || file.length() <= 0 || (info.size > 0 && file.length() != info.size)) return false
+        if (info.sha256.isNotBlank() && !digest(file).equals(info.sha256.trim(), ignoreCase = true)) return false
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val apk = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: return false
+        val installed = pm.getPackageInfo(context.packageName, flags)
+        val apkSigners = signatures(apk)
+        apk.packageName == context.packageName &&
+            cacheVersion(apk.versionName.orEmpty()) == cacheVersion(info.version) &&
+            apkSigners.isNotEmpty() && apkSigners == signatures(installed)
+    }.getOrDefault(false)
+
+    private fun remember(context: Context, info: UpdateInfo, file: File) {
+        // Keep verified metadata private so a cold restart can offer Install even offline.
+        val json = JSONObject().put("version", info.version).put("apkUrl", info.apkUrl)
+            .put("notes", info.notes).put("sha256", digest(file)).put("size", file.length())
+            .put("source", info.source)
+        val atomic = AtomicFile(File(updateDir(context), "ready.json"))
+        val stream = atomic.startWrite()
+        try {
+            stream.write(json.toString().toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(stream)
+        } catch (error: Exception) {
+            atomic.failWrite(stream)
+            throw error
+        }
+    }
+
+    private fun cachedFile(context: Context, info: UpdateInfo): File? {
+        if (cacheVersion(info.version) == null) return null
+        val target = updateFile(context, info)
+        if (verified(context, info, target)) return target
+        // Recover the verified APK left by versions before persistent downloads.
+        val legacy = File(File(context.cacheDir, "updates"), "dsh-mobile-${info.version.trim()}.apk")
+        if (verified(context, info, legacy)) {
+            val part = File(target.parentFile, target.name + ".part.apk")
+            try {
+                legacy.copyTo(part, overwrite = true)
+                if (verified(context, info, part) && part.renameTo(target)) {
+                    remember(context, info, target)
+                    return target
+                }
+            } finally {
+                part.delete()
+            }
+        }
+        return null
+    }
+
+    suspend fun downloaded(context: Context, info: UpdateInfo): Boolean = withContext(Dispatchers.IO) {
+        cacheMutex.withLock { runCatching { cachedFile(context, info) != null }.getOrDefault(false) }
+    }
+
+    suspend fun pendingUpdate(context: Context, currentVersion: String): UpdateInfo? = withContext(Dispatchers.IO) {
+        cacheMutex.withLock { runCatching {
+            val file = AtomicFile(File(updateDir(context), "ready.json"))
+            val json = JSONObject(file.readFully().toString(Charsets.UTF_8))
+            val info = UpdateInfo(json.getString("version"), json.getString("apkUrl"),
+                json.optString("notes"), json.optString("sha256"), json.optLong("size"), json.optString("source"))
+            info.takeIf { isNewer(it.version, currentVersion) && cachedFile(context, it) != null }
+        }.getOrNull() }
+    }
+
+    /** Reuse a verified completed download; only incomplete/invalid APKs require the network. */
     suspend fun download(
         client: OkHttpClient,
         context: Context,
         info: UpdateInfo,
         onProgress: (Int) -> Unit,
-    ): File = withContext(Dispatchers.IO) {
-        // 主地址网络失败就依次换备用镜像；每个候选都要过尺寸 + sha256 校验。
+    ): File = withContext(Dispatchers.IO) { cacheMutex.withLock {
+        cachedFile(context, info)?.let {
+            remember(context, info, it)
+            return@withLock it
+        }
         val urls = (listOf(info.apkUrl) + info.extraApkUrls).distinct()
         var last: Exception? = null
         for (url in urls) {
             try {
-                return@withContext downloadFrom(client, context, info, url, onProgress)
+                return@withLock downloadFrom(client, context, info, url, onProgress)
             } catch (error: Exception) {
                 last = error
                 EventTrail.add("update 下载失败 ${url.take(70)}：${error.message?.take(80)}")
             }
         }
         throw last ?: BridgeException("E_UPDATE", "没有可用的下载地址")
-    }
+    } }
 
     private fun downloadFrom(
         client: OkHttpClient,
@@ -213,56 +321,44 @@ object Updater {
         url: String,
         onProgress: (Int) -> Unit,
     ): File {
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val target = File(dir, "dsh-mobile-${info.version}.apk")
-        val request = Request.Builder().url(url).header("User-Agent", UA).build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw BridgeException("E_UPDATE", "下载失败 HTTP ${response.code}")
-            val body = response.body ?: throw BridgeException("E_UPDATE", "下载内容为空")
-            val total = if (info.size > 0) info.size else body.contentLength()
-            body.byteStream().use { input ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var copied = 0L
-                    var lastPercent = -1
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        output.write(buffer, 0, read)
-                        copied += read
-                        if (total > 0) {
-                            val percent = ((copied * 100) / total).toInt()
-                            if (percent != lastPercent) {
-                                lastPercent = percent
-                                onProgress(percent)
+        val target = updateFile(context, info)
+        val part = File(target.parentFile, target.name + ".part.apk")
+        try {
+            val request = Request.Builder().url(url).header("User-Agent", UA).build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw BridgeException("E_UPDATE", "下载失败 HTTP ${response.code}")
+                val body = response.body ?: throw BridgeException("E_UPDATE", "下载内容为空")
+                val total = if (info.size > 0) info.size else body.contentLength()
+                onProgress(0)
+                body.byteStream().use { input ->
+                    part.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var copied = 0L
+                        var lastPercent = -1
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            copied += read
+                            if (total > 0) {
+                                val percent = ((copied * 100) / total).toInt().coerceIn(0, 99)
+                                if (percent != lastPercent) {
+                                    lastPercent = percent
+                                    onProgress(percent)
+                                }
                             }
                         }
                     }
                 }
             }
+            if (!verified(context, info, part)) throw BridgeException("E_UPDATE", "安装包校验失败：文件不完整、版本或签名不符")
+            if (!part.renameTo(target)) throw BridgeException("E_UPDATE", "无法保存安装包")
+            remember(context, info, target)
+            onProgress(100)
+            return target
+        } finally {
+            part.delete()
         }
-        if (info.size > 0 && target.length() != info.size) {
-            target.delete()
-            throw BridgeException("E_UPDATE", "下载不完整（${target.length()}/${info.size} 字节）")
-        }
-        if (info.sha256.isNotBlank()) {
-            val digest = MessageDigest.getInstance("SHA-256")
-            target.inputStream().use { stream ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val read = stream.read(buffer)
-                    if (read <= 0) break
-                    digest.update(buffer, 0, read)
-                }
-            }
-            val actual = digest.digest().joinToString("") { "%02x".format(it) }
-            if (!actual.equals(info.sha256.trim(), ignoreCase = true)) {
-                target.delete()
-                throw BridgeException("E_UPDATE", "校验失败（sha256 不匹配），已丢弃安装包")
-            }
-        }
-        onProgress(100)
-        return target
     }
 
     /** Whether this app is allowed to hand an APK to the system installer. */

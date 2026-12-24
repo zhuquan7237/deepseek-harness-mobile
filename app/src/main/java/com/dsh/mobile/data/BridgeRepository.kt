@@ -3023,82 +3023,79 @@ class BridgeRepository(context: Context) {
 
     /** Ask the manifest + GitHub for a newer build; silent unless [manual]. */
     fun checkUpdate(manual: Boolean = true) {
-        if (_state.value.updateChecking) return
+        if (_state.value.updateChecking || _state.value.updateBusy) return
+        _state.update { it.copy(updateChecking = true, updateError = "") }
         scope.launch {
-            _state.update { it.copy(updateChecking = true, updateError = "") }
             try {
-                val found = Updater.check(client, _state.value.version, _state.value.base)
+                val currentVersion = _state.value.version
+                val cached = Updater.pendingUpdate(appContext, currentVersion)
                 val skip = store.loadUpdateState().second
+                if (cached != null && (manual || cached.version != skip) && !_state.value.updateBusy) {
+                    _state.update { it.copy(update = cached, updateReady = true) }
+                }
+                val remote = Updater.check(client, currentVersion, _state.value.base)
+                val found = when {
+                    remote == null -> cached
+                    cached == null -> remote
+                    Updater.isNewer(cached.version, remote.version) -> cached
+                    else -> remote
+                }
                 val visible = if (found != null && found.version == skip && !manual) null else found
-                _state.update { it.copy(updateChecking = false, update = visible, updateCheckedAt = System.currentTimeMillis()) }
+                val ready = visible != null && Updater.downloaded(appContext, visible)
+                _state.update {
+                    if (it.updateBusy) it.copy(updateChecking = false)
+                    else it.copy(updateChecking = false, update = visible, updateReady = ready, updateCheckedAt = System.currentTimeMillis())
+                }
                 store.saveUpdateCheck(System.currentTimeMillis())
-                EventTrail.add("update manual=$manual → ${found?.version ?: "已最新"}（${found?.source ?: "-"}）")
-                if (manual) toast(if (found == null) "已是最新版本 ${_state.value.version}" else "发现新版本 ${found.version}")
+                if (manual) toast(if (found == null) "已是最新版本 $currentVersion" else "发现新版本 ${found.version}")
             } catch (error: Exception) {
-                _state.update { it.copy(updateChecking = false, updateError = error.message ?: "网络错误", updateCheckedAt = System.currentTimeMillis()) }
-                if (manual) fail("update", "检查更新失败：${error.message ?: "网络错误"}")
+                _state.update { it.copy(updateChecking = false, updateError = error.message.orEmpty(), updateCheckedAt = System.currentTimeMillis()) }
+                if (manual) fail("update", "检查更新失败：${error.message.orEmpty()}")
             }
         }
     }
 
     private var updateCheckedThisRun = false
 
-    /**
-     * 用户要求：每次进入软件自动检测更新（未配对也要检测——走服务器公共镜像，
-     * 不依赖任何人的电脑开着）。每次进程生命周期只查一次；用户点过"稍后"的
-     * 版本不再弹（手动检查仍可见）。
-     */
     private fun autoCheckUpdate() {
         if (updateCheckedThisRun) return
         updateCheckedThisRun = true
-        scope.launch {
-            EventTrail.add("update: 启动自动检查（base=${_state.value.base.ifBlank { "-" }}）")
-            val skip = store.loadUpdateState().second
-            val result = runCatching { Updater.check(client, _state.value.version, _state.value.base) }
-            result.exceptionOrNull()?.let {
-                EventTrail.add("update: 检查失败 ${it.javaClass.simpleName}: ${it.message?.take(100)}")
-            }
-            val found = result.getOrNull()
-            store.saveUpdateCheck(System.currentTimeMillis())
-            _state.update { it.copy(updateCheckedAt = System.currentTimeMillis()) }
-            when {
-                found == null -> EventTrail.add("update: 已是最新 ${_state.value.version}")
-                found.version == skip -> EventTrail.add("update: ${found.version} 曾被\"稍后\"隐藏")
-                else -> {
-                    _state.update { it.copy(update = found) }
-                    EventTrail.add("update: 发现 ${found.version}（源 ${found.source}）")
-                }
-            }
-        }
+        checkUpdate(manual = false)
     }
 
     /** Hide the banner until the app restarts. */
     fun dismissUpdate() {
         val version = _state.value.update?.version ?: return
-        _state.update { it.copy(update = null) }
+        _state.update { it.copy(update = null, updateReady = false) }
         scope.launch { store.saveUpdateCheck(System.currentTimeMillis(), version) }
     }
 
     /** Download the update APK and hand it to the system installer. */
     fun downloadUpdate() {
         val info = _state.value.update ?: return
-        if (_state.value.updateProgress >= 0) return
+        if (_state.value.updateBusy) return
+        _state.update { it.copy(updateBusy = true) }
         scope.launch {
-            _state.update { it.copy(updateProgress = 0) }
             try {
+                val ready = Updater.downloaded(appContext, info)
+                _state.update { it.copy(updateReady = ready) }
                 val file = Updater.download(client, appContext, info) { percent ->
                     _state.update { it.copy(updateProgress = percent) }
                 }
-                _state.update { it.copy(updateProgress = -1) }
+                // Never erase ready state just because the installer was cancelled
+                // or Android needs the per-app unknown-source permission.
+                _state.update { it.copy(updateProgress = -1, updateReady = true) }
                 if (!Updater.canInstall(appContext)) {
-                    toast("请先允许本应用安装应用")
+                    toast("请允许此应用安装应用，返回后直接点击安装")
                     Updater.openInstallSettings(appContext)
                     return@launch
                 }
                 Updater.install(appContext, file)
             } catch (error: Exception) {
                 _state.update { it.copy(updateProgress = -1) }
-                fail("update", error.message ?: "下载失败")
+                fail("update", error.message ?: "更新失败")
+            } finally {
+                _state.update { it.copy(updateBusy = false) }
             }
         }
     }

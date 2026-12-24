@@ -47,7 +47,16 @@ DENSITIES = {"mdpi": 1.0, "hdpi": 1.5, "xhdpi": 2.0, "xxhdpi": 3.0, "xxxhdpi": 4
 
 def cut_out(path: Path) -> Image.Image:
     """去掉外圈白底，保留脸/荷叶边这些封闭的白色区域，返回裁到内容框的 RGBA。"""
-    im = Image.open(path).convert("RGB")
+    # A supplied transparent PNG is the original artwork. Preserve its alpha,
+    # including anti-aliased edges and white details; only opaque legacy sources
+    # need the old white-background extraction path.
+    original = Image.open(path).convert("RGBA")
+    if original.getchannel("A").getextrema()[0] < 255:
+        bounds = original.getchannel("A").getbbox()
+        if bounds is None:
+            raise ValueError("Source icon is completely transparent")
+        return original.crop(bounds)
+    im = original.convert("RGB")
     a = np.array(im).astype(np.int16)
     h, w = a.shape[:2]
 
@@ -146,10 +155,10 @@ def main() -> int:
         return visible.resize((size, size), Image.LANCZOS)
 
     tiles = [
-        ("圆形 48px", android_tile(48, "circle"), None),
-        ("圆形 96px", android_tile(96, "circle"), None),
-        ("圆形 192px", android_tile(192, "circle"), None),
-        ("方圆 192px", android_tile(192, "squircle"), None),
+        ("Round 48px", android_tile(48, "circle"), None),
+        ("Round 96px", android_tile(96, "circle"), None),
+        ("Round 192px", android_tile(192, "circle"), None),
+        ("Square 192px", android_tile(192, "squircle"), None),
         ("iOS 1024", render(art, 1024, IOS_CONTENT, opaque=True).convert("RGB"), None),
     ]
     pad, top = 16, 26

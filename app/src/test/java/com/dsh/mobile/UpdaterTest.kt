@@ -33,4 +33,12 @@ class UpdaterTest {
         assertEquals(listOf(1, 2, 3, 4), Updater.versionParts("1.2.3-rc.4"))
         assertTrue(Updater.versionParts("").isEmpty())
     }
+    @Test
+    fun cacheVersionIsCanonicalAndCannotTraversePaths() {
+        assertEquals("0.6.7", Updater.cacheVersion("v0.6.7"))
+        assertEquals("0.6.7", Updater.cacheVersion("0.6.7"))
+        assertEquals(null, Updater.cacheVersion("../0.6.7"))
+        assertEquals(null, Updater.cacheVersion("0.6.7/../../other"))
+        assertEquals(null, Updater.cacheVersion("0.6.7.apk"))
+    }
 }

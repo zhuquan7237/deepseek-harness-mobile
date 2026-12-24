@@ -381,6 +381,8 @@ data class AppState(
     /** 上一次成功/失败检查更新的时间（设置页显示「X 分钟前检查」）。 */
     val updateCheckedAt: Long = 0L,
     val updateProgress: Int = -1,
+    val updateReady: Boolean = false,
+    val updateBusy: Boolean = false,
     // 错误日志（诊断）
     val logPending: Int = 0,
     val logTotal: Int = 0,
