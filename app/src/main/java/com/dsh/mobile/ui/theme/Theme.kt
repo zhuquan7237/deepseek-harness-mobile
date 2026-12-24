@@ -3,6 +3,9 @@ package com.dsh.mobile.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
+import androidx.compose.material3.Shapes
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -14,7 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * DSH companion palette: neutral blue-gray surfaces and DeepSeek blue actions.
+ * DSH desktop semantic palette: neutral surfaces, contrast primary actions, business blue.
  * Mirrors the desktop's semantic tokens, with brighter readable text on mobile.
  * Theme mode still follows the system unless the user explicitly chooses one;
  * status, destructive actions and code retain their own semantic colors.
@@ -23,6 +26,7 @@ data class DshPalette(
     val dark: Boolean,
     // ── 基础三件套 ──
     val bg: Color,
+    val sidebarBg: Color,
     val surface: Color,
     val surfaceHi: Color,
     // ── 文字层级 ──
@@ -75,107 +79,127 @@ data class DshPalette(
     val previewMat: Color,
 )
 
-/** Light: a quiet cool canvas with white elevated surfaces. */
+/** Desktop light: white conversation canvas, pale neutral sidebar. */
 val LightPalette = DshPalette(
     dark = false,
-    bg = Color(0xFFF5F6F8),
+    bg = Color(0xFFFFFFFF),
+    sidebarBg = Color(0xFFF9FAFB),
     surface = Color(0xFFFFFFFF),
-    surfaceHi = Color(0xFFEBEEF3),
-    textPrimary = Color(0xFF1B2333),
-    textSecondary = Color(0xFF505D72),
-    textTertiary = Color(0xFF627086),
-    bubbleUser = Color(0xFFE6EEFF),
-    bubbleUserText = Color(0xFF20365C),
-    accent = Color(0xFF4169C9),
+    surfaceHi = Color(0xFFF5F6F7),
+    textPrimary = Color(0xFF0F1115),
+    textSecondary = Color(0xFF50555C),
+    textTertiary = Color(0xFF64696F),
+    bubbleUser = Color(0xFFEDF3FE),
+    bubbleUserText = Color(0xFF0F1115),
+    accent = Color(0xFF356ACD),
     onAccent = Color(0xFFFFFFFF),
-    primaryBtn = Color(0xFF4169C9),
+    primaryBtn = Color(0xFF0F1115),
     onPrimaryBtn = Color(0xFFFFFFFF),
-    danger = Color(0xFFB33642),
-    online = Color(0xFF237453),
-    offline = Color(0xFF627086),
-    warn = Color(0xFF8A6115),
+    danger = Color(0xFFB32630),
+    online = Color(0xFF177247),
+    offline = Color(0xFF64696F),
+    warn = Color(0xFF855B11),
     scrim = Color(0x66000000),
-    toastBg = Color(0xFF202B3E),
-    toastText = Color(0xFFF4F7FC),
-    assistantBg = Color(0xFFF5F6F8),
-    traceBg = Color(0xFFEDF1F7),
-    traceRail = Color(0xFF73839C),
-    toolBg = Color(0xFFF0F3F8),
-    codeBg = Color(0xFFEBEFF5),
-    codeText = Color(0xFF26364E),
-    divider = Color(0xFFDEE4ED),
-    outline = Color(0xFF73839C),
-    selectedBg = Color(0xFFE8EFFF),
-    selectedFg = Color(0xFF3156A4),
-    focusRing = Color(0xFF4169C9),
-    link = Color(0xFF4169C9),
-    gold = Color(0xFF8A6115),
-    seal = Color(0xFF4169C9),
-    errorBg = Color(0xFFFCECEF),
-    warningBg = Color(0xFFFFF3DA),
-    successBg = Color(0xFFE7F3ED),
-    dangerBtn = Color(0xFFB33642),
+    toastBg = Color(0xFF353638),
+    toastText = Color(0xFFFFFFFF),
+    assistantBg = Color(0xFFFFFFFF),
+    traceBg = Color(0xFFF9FAFB),
+    traceRail = Color(0xFF979DA6),
+    toolBg = Color(0xFFF5F6F7),
+    codeBg = Color(0xFFF9FAFB),
+    codeText = Color(0xFF0F1115),
+    divider = Color(0xFFE1E5EE),
+    outline = Color(0xFF979DA6),
+    selectedBg = Color(0xFFE4EDFD),
+    selectedFg = Color(0xFF294D9A),
+    focusRing = Color(0xFF4176E6),
+    link = Color(0xFF356ACD),
+    gold = Color(0xFF855B11),
+    seal = Color(0xFF356ACD),
+    errorBg = Color(0xFFFEF2F2),
+    warningBg = Color(0xFFFEF5E7),
+    successBg = Color(0xFFE6FAED),
+    dangerBtn = Color(0xFFB32630),
     onDangerBtn = Color(0xFFFFFFFF),
-    scrollThumb = Color(0xFF73839C),
-    selectionBg = Color(0xFFCDDCFC),
-    onSelection = Color(0xFF1B2333),
+    scrollThumb = Color(0xFFADB2B8),
+    selectionBg = Color(0xFFD3E2FF),
+    onSelection = Color(0xFF0F1115),
     pressedOverlay = Color(0x14203B6A),
-    disabledBg = Color(0xFFEBEEF3),
-    disabledFg = Color(0xFF627086),
-    previewMat = Color(0xFFE5EAF2),
+    disabledBg = Color(0xFFEBEEF2),
+    disabledFg = Color(0xFF64696F),
+    previewMat = Color(0xFFEBEEF2),
 )
 
-/** Dark: blue-gray layers, with softened blue rather than bright white buttons. */
+/** Desktop dark: neutral charcoal layers, crisp contrast actions. */
 val DarkPalette = DshPalette(
     dark = true,
-    bg = Color(0xFF11151D),
-    surface = Color(0xFF1B2230),
-    surfaceHi = Color(0xFF273246),
-    textPrimary = Color(0xFFE8EDF6),
-    textSecondary = Color(0xFFB1BDD0),
-    textTertiary = Color(0xFF9BAAC2),
-    bubbleUser = Color(0xFF243B61),
-    bubbleUserText = Color(0xFFE9F0FF),
-    accent = Color(0xFF9CB9FF),
-    onAccent = Color(0xFF15274B),
-    primaryBtn = Color(0xFF9CB9FF),
-    onPrimaryBtn = Color(0xFF15274B),
-    danger = Color(0xFFFFA3AD),
-    online = Color(0xFF88CFAC),
-    offline = Color(0xFF9BAAC2),
-    warn = Color(0xFFE4BE74),
+    bg = Color(0xFF151517),
+    sidebarBg = Color(0xFF1B1B1C),
+    surface = Color(0xFF232324),
+    surfaceHi = Color(0xFF353638),
+    textPrimary = Color(0xFFF9FAFB),
+    textSecondary = Color(0xFFCFD3D6),
+    textTertiary = Color(0xFFADB2B8),
+    bubbleUser = Color(0xFF283142),
+    bubbleUserText = Color(0xFFF9FAFB),
+    accent = Color(0xFF7AAAFF),
+    onAccent = Color(0xFF0F1115),
+    primaryBtn = Color(0xFFF9FAFB),
+    onPrimaryBtn = Color(0xFF151517),
+    danger = Color(0xFFFF9292),
+    online = Color(0xFF78D69C),
+    offline = Color(0xFFADB2B8),
+    warn = Color(0xFFF7C56B),
     scrim = Color(0x99000000),
-    toastBg = Color(0xFFE8EDF6),
-    toastText = Color(0xFF1B2333),
-    assistantBg = Color(0xFF11151D),
-    traceBg = Color(0xFF1B2230),
-    traceRail = Color(0xFF8296B5),
-    toolBg = Color(0xFF202A3B),
-    codeBg = Color(0xFF0E131D),
-    codeText = Color(0xFFDAE5FA),
-    divider = Color(0xFF35425A),
-    outline = Color(0xFF8296B5),
-    selectedBg = Color(0xFF273E65),
-    selectedFg = Color(0xFFC8DAFF),
-    focusRing = Color(0xFF9CB9FF),
-    link = Color(0xFF9CB9FF),
-    gold = Color(0xFFE4BE74),
-    seal = Color(0xFF9CB9FF),
-    errorBg = Color(0xFF3D252D),
-    warningBg = Color(0xFF352D1E),
-    successBg = Color(0xFF1C362D),
-    dangerBtn = Color(0xFFB33642),
+    toastBg = Color(0xFFF9FAFB),
+    toastText = Color(0xFF151517),
+    assistantBg = Color(0xFF151517),
+    traceBg = Color(0xFF232324),
+    traceRail = Color(0xFF81858C),
+    toolBg = Color(0xFF2C2C2E),
+    codeBg = Color(0xFF1B1B1C),
+    codeText = Color(0xFFF9FAFB),
+    divider = Color(0xFF414245),
+    outline = Color(0xFF81858C),
+    selectedBg = Color(0xFF34415B),
+    selectedFg = Color(0xFFD3E2FF),
+    focusRing = Color(0xFF7AAAFF),
+    link = Color(0xFF7AAAFF),
+    gold = Color(0xFFF7C56B),
+    seal = Color(0xFF7AAAFF),
+    errorBg = Color(0xFF3D2426),
+    warningBg = Color(0xFF352D20),
+    successBg = Color(0xFF233C2C),
+    dangerBtn = Color(0xFFB32630),
     onDangerBtn = Color(0xFFFFFFFF),
-    scrollThumb = Color(0xFF8296B5),
-    selectionBg = Color(0xFF365487),
-    onSelection = Color(0xFFE8EDF6),
+    scrollThumb = Color(0xFF81858C),
+    selectionBg = Color(0xFF34415B),
+    onSelection = Color(0xFFF9FAFB),
     pressedOverlay = Color(0x14DAE5FF),
-    disabledBg = Color(0xFF273246),
-    disabledFg = Color(0xFF9BAAC2),
-    previewMat = Color(0xFF252E40),
+    disabledBg = Color(0xFF353638),
+    disabledFg = Color(0xFFADB2B8),
+    previewMat = Color(0xFF232324),
 )
 
 val LocalDsh = staticCompositionLocalOf { LightPalette }
+
+/** Official desktop radius hierarchy, with a separate 48dp touch-target constraint. */
+object DshShape {
+    val xs = RoundedCornerShape(4.dp)
+    val control = RoundedCornerShape(8.dp)
+    val card = RoundedCornerShape(12.dp)
+    val bubble = RoundedCornerShape(16.dp)
+    val composer = RoundedCornerShape(20.dp)
+    val sheet = RoundedCornerShape(28.dp)
+}
+
+private val DshShapes = Shapes(
+    extraSmall = DshShape.xs,
+    small = DshShape.control,
+    medium = DshShape.card,
+    large = DshShape.bubble,
+    extraLarge = DshShape.composer,
+)
 
 /**
  * 排印阶梯：正文 400、操作 500、标题 600；
@@ -286,6 +310,6 @@ fun DshTheme(themeMode: String, content: @Composable () -> Unit) {
         )
     }
     CompositionLocalProvider(LocalDsh provides palette) {
-        MaterialTheme(colorScheme = scheme, typography = DshTypography, content = content)
+        MaterialTheme(colorScheme = scheme, typography = DshTypography, shapes = DshShapes, content = content)
     }
 }
