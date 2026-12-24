@@ -68,6 +68,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dsh.mobile.ui.theme.LocalDsh
+import com.dsh.mobile.ui.theme.DshShape
 
 /** A provider draft, collected before anything is written. */
 data class ProviderDraft(
@@ -441,7 +442,7 @@ private fun ModelPickerScreen(
                 cursorBrush = SolidColor(palette.accent),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(DshShape.card)
                     .background(palette.surfaceHi)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
                 decorationBox = { inner ->
@@ -493,7 +494,7 @@ private fun PickerRow(modelId: String, selected: Boolean, onToggle: () -> Unit) 
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(DshShape.control)
             .clickable { onToggle() }
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -592,7 +593,7 @@ private fun ActionCard(icon: ImageVector, title: String, subtitle: String, onCli
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(DshShape.card)
             .background(palette.surfaceHi)
             .clickable { onClick() }
             .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -614,7 +615,7 @@ private fun FoundCard(count: Int, pickedCount: Int, onOpenPicker: () -> Unit, on
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(DshShape.card)
             .background(palette.surfaceHi)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -627,7 +628,7 @@ private fun FoundCard(count: Int, pickedCount: Int, onOpenPicker: () -> Unit, on
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(DshShape.control)
                 .clickable { onOpenPicker() }
                 .padding(vertical = 8.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -697,7 +698,7 @@ internal fun FormFieldEx(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 46.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(DshShape.card)
                 .background(palette.surfaceHi)
                 .padding(start = 14.dp, end = if (trailing != null) 6.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,

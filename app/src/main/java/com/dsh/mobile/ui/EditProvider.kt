@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.dsh.mobile.data.ModelProvider
 import com.dsh.mobile.ui.theme.LocalDsh
+import com.dsh.mobile.ui.theme.DshShape
 
 /**
  * 编辑提供商的共享属性。整页推入（与添加提供商同款转场），只改
@@ -149,7 +150,7 @@ fun EditProviderScreen(
                                 color = palette.textTertiary,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(DshShape.card)
                                     .background(palette.surfaceHi.copy(alpha = 0.55f))
                                     .padding(horizontal = 14.dp, vertical = 14.dp),
                             )

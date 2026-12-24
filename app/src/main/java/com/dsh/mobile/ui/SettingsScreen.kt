@@ -60,6 +60,7 @@ import com.dsh.mobile.data.BridgeRepository
 import com.dsh.mobile.data.Conn
 import com.dsh.mobile.data.Wire
 import com.dsh.mobile.ui.theme.LocalDsh
+import com.dsh.mobile.ui.theme.DshShape
 
 /**
  * 设置页（2026-09-26 信息架构重做）：
@@ -89,6 +90,7 @@ fun SettingsScreen(state: AppState, repo: BridgeRepository) {
             CircleButton(Icons.AutoMirrored.Outlined.ArrowBack, "返回") { repo.closeSettings() }
             Text("设置", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
         }
+        Hairline()
         Column(
             Modifier
                 .fillMaxSize()
@@ -241,7 +243,7 @@ fun SettingsScreen(state: AppState, repo: BridgeRepository) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(DshShape.card)
                     .clickable { confirmUnpair = true }
                     .heightIn(min = 48.dp)
                     .padding(horizontal = 2.dp, vertical = 14.dp),
@@ -265,7 +267,7 @@ fun SettingsScreen(state: AppState, repo: BridgeRepository) {
     if (showPermissions) {
         AlertDialog(
             onDismissRequest = { showPermissions = false },
-            shape = RoundedCornerShape(24.dp),
+            shape = DshShape.composer,
             containerColor = palette.surface,
             title = { Text("权限", color = palette.textPrimary) },
             text = {
@@ -290,7 +292,7 @@ fun SettingsScreen(state: AppState, repo: BridgeRepository) {
     if (confirmBall) {
         AlertDialog(
             onDismissRequest = { confirmBall = false },
-            shape = RoundedCornerShape(24.dp),
+            shape = DshShape.composer,
             containerColor = palette.surface,
             title = { Text("开启悬浮球？", color = palette.textPrimary) },
             text = {
@@ -325,7 +327,7 @@ fun SettingsScreen(state: AppState, repo: BridgeRepository) {
     if (confirmUnpair) {
         AlertDialog(
             onDismissRequest = { confirmUnpair = false },
-            shape = RoundedCornerShape(24.dp),
+            shape = DshShape.composer,
             containerColor = palette.surface,
             title = { Text("解除本机绑定？", color = palette.textPrimary) },
             text = {
@@ -357,7 +359,7 @@ private fun GroupHeader(text: String) {
         style = MaterialTheme.typography.labelMedium,
         color = LocalDsh.current.textTertiary,
         letterSpacing = 0.8.sp,
-        modifier = Modifier.padding(top = 26.dp, bottom = 4.dp),
+        modifier = Modifier.padding(top = 18.dp, bottom = 6.dp),
     )
 }
 
@@ -445,7 +447,7 @@ private fun ServerRow(base: String) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(DshShape.card)
             .clickable {
                 if (base.isNotBlank()) {
                     clipboard.setText(AnnotatedString(base))
@@ -495,7 +497,7 @@ private fun LegacyLineNote(onRepair: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(DshShape.card)
             .clickable(onClick = onRepair)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -577,7 +579,7 @@ private fun SettingsAction(label: String, value: String, action: String? = null,
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(DshShape.card)
             .clickable(onClick = onClick)
             .heightIn(min = 48.dp)
             .padding(vertical = 8.dp),
@@ -609,24 +611,24 @@ private fun ThemeSegmented(current: String, onPick: (String) -> Unit) {
         Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(DshShape.card)
             .background(palette.surface)
-            .border(1.dp, palette.divider, RoundedCornerShape(14.dp))
+            .border(1.dp, palette.divider, DshShape.card)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         options.forEach { (value, label) ->
-            val selected = current == value
+            val selected = current == value || (value == "auto" && current == "system")
             Box(
                 Modifier
                     .weight(1f)
                     .heightIn(min = 44.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(DshShape.control)
                     .then(
                         if (selected) {
                             Modifier
                                 .background(palette.selectedBg)
-                                .border(1.dp, palette.outline.copy(alpha = 0.75f), RoundedCornerShape(11.dp))
+                                .border(1.dp, palette.outline.copy(alpha = 0.75f), DshShape.control)
                         } else {
                             Modifier
                         },

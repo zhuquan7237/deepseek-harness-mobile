@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +70,7 @@ import com.dsh.mobile.data.BridgeRepository
 import com.dsh.mobile.data.TransferItem
 import com.dsh.mobile.data.Wire
 import com.dsh.mobile.ui.theme.LocalDsh
+import com.dsh.mobile.ui.theme.DshShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -168,8 +170,9 @@ fun TransferScreen(state: AppState, repo: BridgeRepository) {
                 Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(DshShape.card)
                     .background(palette.surface)
+                    .border(1.dp, palette.divider, DshShape.card)
                     .clickable(enabled = !state.transferSending) { imagePicker.launch("image/*") }
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -183,7 +186,7 @@ fun TransferScreen(state: AppState, repo: BridgeRepository) {
                 Modifier
                     .weight(1.35f)
                     .height(48.dp)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(DshShape.card)
                     .background(palette.primaryBtn)
                     .clickable(enabled = !state.transferSending) { filePicker.launch(arrayOf("*/*")) }
                     .padding(horizontal = 14.dp),
@@ -298,8 +301,9 @@ private fun TransferRow(item: TransferItem, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(DshShape.card)
             .background(palette.surface)
+            .border(1.dp, palette.divider, DshShape.card)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -432,7 +436,7 @@ private fun TransferPreview(item: TransferItem, repo: BridgeRepository, onClose:
                 Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 44.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(DshShape.composer)
                     .background(Color.White.copy(alpha = 0.16f))
                     .clickable(enabled = !saving) {
                         scope.launch {

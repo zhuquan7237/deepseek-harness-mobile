@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +65,7 @@ import com.dsh.mobile.data.PairingDraft
 import com.dsh.mobile.data.Wire
 import com.dsh.mobile.R
 import com.dsh.mobile.ui.theme.LocalDsh
+import com.dsh.mobile.ui.theme.DshShape
 
 /** Where a fresh install points before anyone types anything. */
 /**
@@ -195,7 +197,7 @@ fun PairingScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(DshShape.card)
                     .clickable(enabled = !state.updateChecking, role = Role.Button) {
                         if (state.update != null) showUpdate = true else repo.checkUpdate(manual = true)
                     }
@@ -207,14 +209,14 @@ fun PairingScreen(
         Spacer(Modifier.height(18.dp))
         WhaleMascot(
             resId = R.drawable.whale_wave,
-            size = 148.dp,
+            size = 88.dp,
             contentDescription = null,
             modifier = Modifier.align(Alignment.CenterHorizontally),
         )
         Spacer(Modifier.height(4.dp))
         Text(
             "DeepSeek Harness",
-            fontSize = 27.sp,
+            fontSize = 24.sp,
             fontWeight = FontWeight.SemiBold,
             color = palette.textPrimary,
         )
@@ -237,7 +239,7 @@ fun PairingScreen(
                 color = palette.textSecondary,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(DshShape.card)
                     .background(palette.surface)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             )
@@ -248,7 +250,7 @@ fun PairingScreen(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 54.dp)
-                .clip(RoundedCornerShape(999.dp))
+                .clip(DshShape.card)
                 .background(if (state.pairing) palette.surfaceHi else palette.primaryBtn)
                 .clickable(enabled = !state.pairing, role = Role.Button) { launchScan() }
                 .padding(vertical = 10.dp, horizontal = 12.dp),
@@ -276,7 +278,7 @@ fun PairingScreen(
             style = MaterialTheme.typography.labelMedium,
             color = palette.textTertiary,
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
+                .clip(DshShape.control)
                 .heightIn(min = 48.dp)
                 .clickable(enabled = !state.pairing, role = Role.Button) {
                     showManual = !showManual
@@ -287,7 +289,7 @@ fun PairingScreen(
 
         if (pairingError.isNotBlank() && !state.pairing) {
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                Modifier.fillMaxWidth().clip(DshShape.card)
                     .background(palette.errorBg).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -331,7 +333,7 @@ fun PairingScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(DshShape.card)
                     .clickable { withConfig = !withConfig }
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -359,8 +361,8 @@ fun PairingScreen(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 54.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .border(1.dp, palette.surfaceHi, RoundedCornerShape(999.dp))
+                    .clip(DshShape.card)
+                    .border(1.dp, palette.surfaceHi, DshShape.card)
                     .clickable(enabled = !state.pairing, role = Role.Button) { repo.pair(base, code, deviceName, withConfig) }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
@@ -428,7 +430,7 @@ fun PairingScreen(
             style = MaterialTheme.typography.labelMedium,
             color = palette.textTertiary,
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
+                .clip(DshShape.control)
                 .clickable { repo.openLogs() }
                 .padding(horizontal = 6.dp, vertical = 6.dp),
         )
@@ -450,6 +452,7 @@ private fun DshField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
     val palette = LocalDsh.current
+    var focused by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
         BasicTextField(
@@ -457,8 +460,10 @@ private fun DshField(
             onValueChange = onValueChange,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .onFocusChanged { focused = it.isFocused }
+                .clip(DshShape.control)
                 .background(palette.surface)
+                .border(1.dp, if (focused) palette.focusRing else palette.outline, DshShape.control)
                 .padding(horizontal = 16.dp, vertical = 15.dp),
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.textPrimary),

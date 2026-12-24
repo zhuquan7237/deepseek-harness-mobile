@@ -73,6 +73,7 @@ import com.dsh.mobile.data.ProviderSync
 import com.dsh.mobile.data.Wire
 import com.dsh.mobile.data.apiModeLabel
 import com.dsh.mobile.ui.theme.LocalDsh
+import com.dsh.mobile.ui.theme.DshShape
 
 /**
  * 模型 = the phone's copy of the desktop's model document. Everything here goes
@@ -723,7 +724,7 @@ private fun ProviderBlock(
                                     tint = palette.textTertiary,
                                     modifier = Modifier
                                         .size(34.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(DshShape.control)
                                         .clickable { onDeleteModel(item) }
                                         .padding(6.dp),
                                 )
@@ -788,7 +789,7 @@ private fun NetworkPickerDialog(
     var choice by remember { mutableStateOf(if (current == "proxy" || current == "direct") current else "") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        shape = DshShape.composer,
         containerColor = palette.surface,
         title = { Text("${providerName} 的网络", color = palette.textPrimary, style = MaterialTheme.typography.titleMedium) },
         text = {
@@ -818,7 +819,7 @@ private fun NetworkSegmented(current: String, onPick: (String) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(999.dp))
+            .clip(DshShape.control)
             .background(palette.surfaceHi)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -828,7 +829,7 @@ private fun NetworkSegmented(current: String, onPick: (String) -> Unit) {
             Box(
                 Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(DshShape.control)
                     .background(if (selected) palette.primaryBtn else Color.Transparent)
                     .clickable { onPick(value) }
                     .padding(vertical = 9.dp),
@@ -878,7 +879,7 @@ private fun ModelSearchField(value: String, hint: String, modifier: Modifier = M
         textStyle = MaterialTheme.typography.bodySmall.copy(color = palette.textPrimary),
         cursorBrush = SolidColor(palette.accent),
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(DshShape.control)
             .background(palette.surfaceHi)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         decorationBox = { inner ->
