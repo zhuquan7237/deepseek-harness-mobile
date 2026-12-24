@@ -10,8 +10,9 @@ import org.junit.Test
 /** 线路登记簿：持久化往返、候选计算、局域网网段守卫、开机选线、裁剪。 */
 class RouteBookTest {
 
-    private val cn = "https://cn.zhuquan.xyz:8443/m/0beafe808e5c42569635bab9032af9b203131327"
-    private val relay = "https://relay.zhuquan.xyz/m/0beafe808e5c42569635bab9032af9b203131327"
+    private val cn = "https://cn.zhuquan.xyz:8443/m/fixture-device-20261224"
+    private val relay = "https://relay.zhuquan.xyz/m/fixture-device-20261224"
+    private val nav = relay.replace("relay.zhuquan.xyz", "nav-cn.zhuquan.xyz")
     private val lan = "http://192.168.1.187:17732"
 
     @Test
@@ -31,8 +32,8 @@ class RouteBookTest {
     @Test
     fun candidatesSwapRelayDomains() {
         val book = RouteBook()
-        assertEquals(listOf(relay), book.candidatesFor(cn, ""))
-        assertEquals(listOf(cn), book.candidatesFor(relay, ""))
+        assertEquals(listOf(nav, relay), book.candidatesFor(cn, ""))
+        assertEquals(listOf(nav, cn), book.candidatesFor(relay, ""))
         // 非中继地址（旧 CF 隧道域）没有对偶候选。
         assertTrue(book.candidatesFor("https://m.zhuquan.xyz", "").isEmpty())
     }
@@ -45,7 +46,7 @@ class RouteBookTest {
         // 非中继对偶（局域网/自定义地址）：兜底给登记过的最好一条 https（成功优先）
         assertEquals(listOf(cn), book.candidatesFor(lan, ""))
         // 中继对偶存在时不用兜底
-        assertEquals(listOf(relay), book.candidatesFor(cn, ""))
+        assertEquals(listOf(nav, relay), book.candidatesFor(cn, ""))
     }
 
     @Test
@@ -79,23 +80,23 @@ class RouteBookTest {
     }
 
     @Test
-    fun bootKeepsCloudflareWhenNoDirectRecord() {
+    fun bootMigratesLegacyCloudflareWhenNoDirectRecord() {
         val book = RouteBook()
         book.record(relay, 210L, true, 1001L)
-        assertEquals(relay, book.bootBase(relay, ""))
+        assertEquals(nav, book.bootBase(relay, ""))
     }
 
     @Test
     fun bootDoesNotCrossDevicePaths() {
         val book = RouteBook()
         book.record("https://cn.zhuquan.xyz:8443/m/OTHERDEVICEKEY", 20L, true, 1000L)
-        assertEquals(relay, book.bootBase(relay, ""))
+        assertEquals(nav, book.bootBase(relay, ""))
     }
 
     @Test
     fun bootLegacyCloudflareHostAlsoSwitchesToDirect() {
         val book = RouteBook()
-        val legacy = "https://m.zhuquan.xyz/m/0beafe808e5c42569635bab9032af9b203131327"
+        val legacy = "https://m.zhuquan.xyz/m/fixture-device-20261224"
         book.record(cn, 28L, true, 1000L)
         assertEquals(cn, book.bootBase(legacy, ""))
     }
@@ -105,7 +106,7 @@ class RouteBookTest {
         val book = RouteBook()
         book.record(cn, -1L, false, 1000L)
         // 直连线最近探测失败：不拿它当开机首选。
-        assertEquals(relay, book.bootBase(relay, ""))
+        assertEquals(nav, book.bootBase(relay, ""))
     }
 
     @Test
@@ -128,6 +129,13 @@ class RouteBookTest {
         assertEquals(32L, book.msOf(cn))
         book.record(cn, -1L, false, 2000L)
         assertNull(book.msOf(cn))
+    }
+
+    @Test
+    fun candidatesForCurrentNavNeverCrossDeviceMounts() {
+        val book = RouteBook()
+        book.record("https://relay.zhuquan.xyz/m/OTHER", 1L, true, 10L)
+        assertEquals(listOf(relay, cn), book.candidatesFor(nav, ""))
     }
 
     @Test

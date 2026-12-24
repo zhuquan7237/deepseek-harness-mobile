@@ -24,6 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -82,6 +85,12 @@ private val PushEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 @Composable
 fun AppRoot(repo: BridgeRepository) {
     val state by repo.state.collectAsStateWithLifecycle()
+    // The scanner and pairing form are separate destinations. Keep the manual
+    // form request outside AnimatedContent so it survives the transition.
+    var manualPairing by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.view, state.repairing, state.token) {
+        if (state.view == View.SESSIONS && state.token != null && !state.repairing) manualPairing = false
+    }
     DshTheme(state.theme) {
         val palette = LocalDsh.current
         SystemBarTint(dark = palette.dark)
@@ -141,8 +150,11 @@ fun AppRoot(repo: BridgeRepository) {
                         Screen.LOADING -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp)
                         }
-                        Screen.PAIRING -> PairingScreen(state, repo)
-                        Screen.SCAN -> ScanScreen(repo)
+                        Screen.PAIRING -> PairingScreen(state, repo, manualPairing, onManualChanged = { manualPairing = it })
+                        Screen.SCAN -> ScanScreen(repo, onManual = {
+                            manualPairing = true
+                            repo.closeScan()
+                        })
                         Screen.SETTINGS -> SettingsScreen(state, repo)
                         Screen.MODELS -> ModelsScreen(state, repo)
                         Screen.APPROVALS -> ApprovalsScreen(state, repo)
@@ -167,7 +179,7 @@ fun AppRoot(repo: BridgeRepository) {
             // 存档里还是旧的 Cloudflare 线路时提示重新配对：每条 base 只提示一次，
             // 用户按「稍后」后不再打扰；重新配对成功、base 变成直连后自然消失。
             if (state.ready && state.token != null && !state.pairing &&
-                Wire.isLegacyRelayBase(state.base) && state.legacyOk != state.base
+                Wire.needsLegacyRepair(state.base) && state.legacyOk != state.base
             ) {
                 LegacyLineDialog(
                     onRepair = { repo.unpair() },

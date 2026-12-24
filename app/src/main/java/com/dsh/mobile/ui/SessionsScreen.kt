@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -136,7 +137,7 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("会话", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
                 Row(
-                    Modifier.width(128.dp).heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp))
+                    Modifier.widthIn(max = 160.dp).fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
                         .background(palette.surface)
                         .semantics { contentDescription = if (state.conn == Conn.OFFLINE) "未连接，点此处理连接问题" else "电脑连接状态" }
                         .clickable(enabled = state.conn == Conn.OFFLINE) { connHelp = true }
@@ -144,11 +145,15 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    StatusDot(state.conn)
+                    StatusDot(if (state.syncing && state.conn == Conn.ONLINE) Conn.CONNECTING else state.conn)
                     Text(
-                        when (state.conn) { Conn.ONLINE -> "已连接"; Conn.CONNECTING -> "正在连接"; Conn.OFFLINE -> "未连接" },
+                        when (state.conn) {
+                            Conn.ONLINE -> if (state.syncing) "正在同步" else "已连接"
+                            Conn.CONNECTING -> "正在连接"
+                            Conn.OFFLINE -> "未连接"
+                        },
                         style = MaterialTheme.typography.bodySmall, color = palette.textSecondary,
-                        maxLines = 1, modifier = Modifier.weight(1f),
+                        maxLines = 2, modifier = Modifier.weight(1f),
                     )
                 }
             }

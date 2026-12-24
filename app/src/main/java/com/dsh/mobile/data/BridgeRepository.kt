@@ -52,6 +52,8 @@ class BridgeRepository(context: Context) {
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val api = BridgeApi(client)
@@ -84,6 +86,8 @@ class BridgeRepository(context: Context) {
         .connectTimeout(1500, TimeUnit.MILLISECONDS)
         .readTimeout(3000, TimeUnit.MILLISECONDS)
         .callTimeout(5000, TimeUnit.MILLISECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
     private val probeApi = BridgeApi(probeClient)
     private val routeBook = RouteBook()
@@ -280,7 +284,16 @@ class BridgeRepository(context: Context) {
 
     init {
         stream.onFrame = { frame -> handleFrame(frame) }
-        stream.onUnauthorized = { handleUnauthorized() }
+        stream.onUnauthorized = {
+            val before = _state.value
+            val token = before.token
+            if (token != null) scope.launch {
+                try { api.meta(token) }
+                catch (e: BridgeException) {
+                    if (e.code == "E_UNAUTHORIZED" && _state.value.token == token && _state.value.base == before.base) handleUnauthorized()
+                } catch (_: Exception) { /* a network/gateway failure is not revocation */ }
+            }
+        }
         stream.onConn = { conn ->
             val was = _state.value.connected
             EventTrail.add("conn -> $conn")
@@ -419,7 +432,7 @@ class BridgeRepository(context: Context) {
             return
         }
         val normalized = Wire.normalizeCode(code)
-        if (normalized.length < 4) {
+        if (normalized.length != 8) {
             toast("请填写配对码")
             return
         }
@@ -428,7 +441,7 @@ class BridgeRepository(context: Context) {
         scope.launch {
             val attempts = ArrayList<PairAttempt>()
             EventTrail.add(
-                "pair start base=$base code=${Wire.formatCode(normalized)} src=${raw?.take(180) ?: "手动输入"}"
+                "pair start host=${hostOf(base)} code=[redacted] src=${if (raw == null) "手动输入" else "扫码"}"
             )
             try {
                 val scopes = buildList {
@@ -450,13 +463,13 @@ class BridgeRepository(context: Context) {
                             scopes,
                         )
                         item.millis = System.currentTimeMillis() - startedAt
-                        EventTrail.add("pair ok ${url.take(90)} (${item.millis}ms)")
+                        EventTrail.add("pair ok ${hostOf(url)} (${item.millis}ms)")
                         return result
                     } catch (error: Exception) {
                         item.error = error
                         item.millis = System.currentTimeMillis() - startedAt
                         EventTrail.add(
-                            "pair fail ${url.take(90)} ${error.javaClass.simpleName}: " +
+                            "pair fail ${hostOf(url)} ${error.javaClass.simpleName}: " +
                                 "${error.message?.take(90)} (${item.millis}ms)"
                         )
                         throw error
@@ -469,12 +482,7 @@ class BridgeRepository(context: Context) {
                 // 线路顺序：旧配置先试国内直连（把 Cloudflare 入口换成 cn:8443），
                 // 再试原地址，最后试对偶线路。桥接已明确回话（配对码不对、电脑没开
                 // 远程访问等）时立刻停手，不再换线，避免把错误结论带偏。
-                val preferredDirect = Wire.preferredDirectBase(base)
-                val candidates = buildList {
-                    preferredDirect?.let { add(it) }
-                    add(base)
-                    Wire.alternateRelayBase(base)?.takeIf { it != base }?.let { add(it) }
-                }.distinct()
+                val candidates = Wire.relayCandidates(base)
                 var used = candidates.first()
                 var result: JSONObject? = null
                 var lastError: Exception? = null
@@ -484,8 +492,9 @@ class BridgeRepository(context: Context) {
                         used = candidate
                         break
                     } catch (blocked: BridgeException) {
-                        throw blocked
-                    } catch (network: Exception) {
+                        if (blocked.code != "E_GATEWAY" && blocked.code != "E_PROTOCOL") throw blocked
+                        lastError = blocked
+                    } catch (network: java.io.IOException) {
                         lastError = network
                     }
                 }
@@ -496,6 +505,8 @@ class BridgeRepository(context: Context) {
                     throw BridgeException("E_PAIRING", "配对响应不完整，请重试")
                 }
                 store.savePair(used, token, device)
+                // Do not send a new device token to routes from a previous pairing.
+                routeBook.fromJson("")
                 routeBook.add(used)
                 attempts.lastOrNull { it.error == null }?.let { done ->
                     routeBook.record(used, done.millis, true, System.currentTimeMillis())
@@ -558,13 +569,13 @@ class BridgeRepository(context: Context) {
                 (Build.SUPPORTED_ABIS.firstOrNull() ?: "?")
         )
         sb.appendLine(NetDiag.capture(appContext))
-        sb.appendLine("来源: " + (raw?.let { "扫码 raw=$it" } ?: "手动输入"))
-        sb.appendLine("解析: base=$base code=${Wire.formatCode(code)}")
+        sb.appendLine("来源: " + (if (raw != null) "扫码（内容已隐去）" else "手动输入"))
+        sb.appendLine("解析: host=${hostOf(base)} code=[redacted]")
         if (attempts.isEmpty()) {
             sb.appendLine("尝试: 未发起（解析或参数校验阶段失败）")
         } else {
             attempts.forEachIndexed { index, item ->
-                sb.appendLine("尝试 ${index + 1}: ${item.url}")
+                sb.appendLine("尝试 ${index + 1}: ${hostOf(item.url)}")
                 val err = item.error
                 when {
                     err == null ->
@@ -597,7 +608,8 @@ class BridgeRepository(context: Context) {
         savedLive.clear()
         probeJob?.cancel()
         failStreak = 0
-        scope.launch { store.clearBinding() }
+        routeBook.fromJson("")
+        scope.launch { store.clearBinding(); store.saveRoutes("[]") }
         _state.update {
             AppState(ready = true, theme = it.theme, base = it.base, view = View.PAIRING)
         }
@@ -610,7 +622,7 @@ class BridgeRepository(context: Context) {
             val looksLocal = Regex("^(\\d{1,3}\\.){3}\\d{1,3}(:\\d+)?$").matches(value)
             value = if (looksLocal) "http://$value" else "https://$value"
         }
-        return value
+        return Wire.normalizePairBase(value) ?: ""
     }
 
     // ------------------------------------------------------------ connection
@@ -653,7 +665,8 @@ class BridgeRepository(context: Context) {
         probeApi.meta(token)
         SystemClock.elapsedRealtime() - t0
     } catch (error: BridgeException) {
-        if (error.code == "E_UNAUTHORIZED") handleUnauthorized()
+        // A candidate is not the active authenticated connection. Never revoke a
+        // binding based on its answer (it may be a different or stale host).
         null
     } catch (_: Exception) {
         null

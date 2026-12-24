@@ -101,7 +101,7 @@ fun SettingsScreen(state: AppState, repo: BridgeRepository) {
             GroupHeader("账户与服务")
             ConnStatusRow(state) { repo.openLogs() }
             ServerRow(state.base)
-            if (Wire.isLegacyRelayBase(state.base)) {
+            if (Wire.needsLegacyRepair(state.base)) {
                 LegacyLineNote(onRepair = { confirmUnpair = true })
             }
             SettingsAction(

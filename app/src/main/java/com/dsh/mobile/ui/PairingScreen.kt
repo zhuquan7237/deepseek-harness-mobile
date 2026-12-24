@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -24,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.QrCodeScanner
@@ -49,6 +53,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -76,7 +82,12 @@ private const val DEFAULT_BASE = ""
  * （用户反馈红线："扫完码必须能直接连上电脑直接使用，不要有多余的动作"）。
  */
 @Composable
-fun PairingScreen(state: AppState, repo: BridgeRepository) {
+fun PairingScreen(
+    state: AppState,
+    repo: BridgeRepository,
+    manualRequested: Boolean = false,
+    onManualChanged: (Boolean) -> Unit = {},
+) {
     val palette = LocalDsh.current
     val context = LocalContext.current
     var base by rememberSaveable { mutableStateOf(state.base.ifBlank { DEFAULT_BASE }) }
@@ -86,7 +97,29 @@ fun PairingScreen(state: AppState, repo: BridgeRepository) {
     var withConfig by rememberSaveable { mutableStateOf(true) }
     var showUpdate by remember { mutableStateOf(false) }
     // 手动配对折叠开关：默认收起，让扫码站在 C 位。
-    var showManual by rememberSaveable { mutableStateOf(false) }
+    var showManual by rememberSaveable { mutableStateOf(manualRequested) }
+    // The toast fades after a few seconds. A pairing error must remain readable
+    // until the next attempt, with a diagnostic entry alongside it.
+    var pairingError by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(manualRequested) { if (manualRequested) showManual = true }
+    LaunchedEffect(Unit) {
+        if (manualRequested) repo.pairingDraft?.let { draft ->
+            if (base.isBlank()) base = draft.base
+            deviceName = draft.deviceName.ifBlank { defaultDeviceName() }
+            withConfig = draft.withConfig
+        }
+    }
+    LaunchedEffect(state.pairing) {
+        if (state.pairing) pairingError = ""
+    }
+    LaunchedEffect(state.toast?.seq) {
+        state.toast?.message?.takeIf { it.startsWith("配对失败") }?.let { error ->
+            pairingError = error
+            // A failed scan should reveal the form that holds its address/code.
+            showManual = true
+            onManualChanged(true)
+        }
+    }
 
     // The scanner is its own screen (ScanScreen) and pairs on this form's
     // behalf, so it needs to know what the form currently holds.
@@ -124,6 +157,12 @@ fun PairingScreen(state: AppState, repo: BridgeRepository) {
             val scannedBase = payload.base
             if (scannedBase != null && scannedBase.isNotBlank()) base = scannedBase
             code = Wire.formatCode(payload.code)
+            repo.pairingDraft?.let { draft ->
+                deviceName = draft.deviceName.ifBlank { defaultDeviceName() }
+                withConfig = draft.withConfig
+            }
+            showManual = true
+            onManualChanged(true)
         }
     }
 
@@ -131,6 +170,8 @@ fun PairingScreen(state: AppState, repo: BridgeRepository) {
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -150,15 +191,18 @@ fun PairingScreen(state: AppState, repo: BridgeRepository) {
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = if (state.update != null) palette.accent else palette.textTertiary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
+                    .weight(1f, fill = false)
                     .clip(RoundedCornerShape(999.dp))
-                    .clickable(enabled = !state.updateChecking) {
+                    .clickable(enabled = !state.updateChecking, role = Role.Button) {
                         if (state.update != null) showUpdate = true else repo.checkUpdate(manual = true)
                     }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
             Spacer(Modifier.weight(1f))
-            CircleButton(Icons.Outlined.Settings, "设置") { repo.openSettings() }
+            CircleButton(Icons.Outlined.Settings, "设置", size = 48.dp) { repo.openSettings() }
         }
         Spacer(Modifier.height(18.dp))
         WhaleMascot(
@@ -203,10 +247,11 @@ fun PairingScreen(state: AppState, repo: BridgeRepository) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(54.dp)
+                .heightIn(min = 54.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(if (state.pairing) palette.surfaceHi else palette.primaryBtn)
-                .clickable(enabled = !state.pairing) { launchScan() },
+                .clickable(enabled = !state.pairing, role = Role.Button) { launchScan() }
+                .padding(vertical = 10.dp, horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -218,7 +263,7 @@ fun PairingScreen(state: AppState, repo: BridgeRepository) {
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "扫码配对",
+                    if (state.pairing) "正在配对…" else "扫码配对",
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (state.pairing) palette.textSecondary else palette.onPrimaryBtn,
                 )
@@ -232,9 +277,32 @@ fun PairingScreen(state: AppState, repo: BridgeRepository) {
             color = palette.textTertiary,
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
-                .clickable(enabled = !state.pairing) { showManual = !showManual }
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .heightIn(min = 48.dp)
+                .clickable(enabled = !state.pairing, role = Role.Button) {
+                    showManual = !showManual
+                    onManualChanged(showManual)
+                }
+                .padding(horizontal = 6.dp, vertical = 12.dp),
         )
+
+        if (pairingError.isNotBlank() && !state.pairing) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(palette.errorBg).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                SelectionContainer {
+                    Text(pairingError, style = MaterialTheme.typography.bodyMedium, color = palette.danger)
+                }
+                Text(
+                    "查看诊断日志",
+                    color = palette.accent,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) { repo.openLogs() }
+                        .padding(vertical = 12.dp),
+                )
+            }
+        }
 
         if (showManual) {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -281,7 +349,7 @@ fun PairingScreen(state: AppState, repo: BridgeRepository) {
                 Column(Modifier.weight(1f)) {
                     Text("允许在这台手机上改模型配置", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
                     Text(
-                        "开启后可以在手机上添加/删除提供商与模型、写入 API Key；关闭则只能看和发消息。",
+                        "开启后可以在手机上申请添加/删除提供商与模型、写入 API Key 的权限；关闭则只申请查看会话和发消息。",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textSecondary,
                     )
@@ -290,10 +358,11 @@ fun PairingScreen(state: AppState, repo: BridgeRepository) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .heightIn(min = 54.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .border(1.dp, palette.surfaceHi, RoundedCornerShape(999.dp))
-                    .clickable(enabled = !state.pairing) { repo.pair(base, code, deviceName, withConfig) },
+                    .clickable(enabled = !state.pairing, role = Role.Button) { repo.pair(base, code, deviceName, withConfig) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

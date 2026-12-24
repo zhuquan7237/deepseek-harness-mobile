@@ -91,7 +91,7 @@ class RouteBook {
     fun candidatesFor(activeBase: String, currentWifiPrefix: String): List<String> {
         val active = activeBase.trim().trimEnd('/')
         val out = ArrayList<String>(2)
-        Wire.alternateRelayBase(active)?.let { out.add(it) }
+        Wire.relayCandidates(active).filter { it != active }.let { out.addAll(it) }
         if (out.isEmpty()) {
             // 当前线不是中继域名对偶（本地/自定义地址）：拿登记过的最好一条 https 兜底 ——
             // 「局域网线挂了还能回远程」这类场景靠它才治得了（否则候选为空 = 无处可切）。
@@ -153,8 +153,8 @@ class RouteBook {
             .filter {
                 it.ok && it.ms >= 0 && hostOf(it.base) == RELAY_CN_HOST && pathOf(it.base) == path
             }
-            .minByOrNull { it.ms } ?: return stored
-        return direct.base
+            .minByOrNull { it.ms }
+        return direct?.base ?: Wire.relayCandidates(stored).first()
     }
 
     private fun hostOf(base: String): String? =

@@ -19,6 +19,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -76,13 +79,14 @@ private val BracketGold = Color(0xFFD9B879)
  * [BridgeRepository.scanned] so a failed attempt lands back on a filled-in form.
  */
 @Composable
-fun ScanScreen(repo: BridgeRepository) {
+fun ScanScreen(repo: BridgeRepository, onManual: () -> Unit = { repo.closeScan() }) {
     val palette = LocalDsh.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val main = remember { Handler(Looper.getMainLooper()) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val finished = remember { AtomicBoolean(false) }
+    val disposed = remember { AtomicBoolean(false) }
     val hasPermission = remember {
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
@@ -130,6 +134,7 @@ fun ScanScreen(repo: BridgeRepository) {
         if (!hasPermission) return@LaunchedEffect
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            if (disposed.get()) return@addListener
             try {
                 val bound = future.get()
                 provider = bound
@@ -157,12 +162,13 @@ fun ScanScreen(repo: BridgeRepository) {
         }, ContextCompat.getMainExecutor(context))
     }
 
-    LaunchedEffect(torch) {
+    LaunchedEffect(camera, torch) {
         runCatching { camera?.cameraControl?.enableTorch(torch) }
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            disposed.set(true)
             provider?.unbindAll()
             executor.shutdown()
         }
@@ -173,6 +179,7 @@ fun ScanScreen(repo: BridgeRepository) {
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp),
         ) {
             Spacer(Modifier.height(10.dp))
@@ -182,43 +189,44 @@ fun ScanScreen(repo: BridgeRepository) {
                 onClick = { repo.closeScan() },
             )
 
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            // The old full-width square exceeded available height in landscape.
+            // Reserve space for the instruction and constrain by both axes.
+            BoxWithConstraints(
+                Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center,
             ) {
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(palette.surface),
-                ) {
-                    if (hasPermission && cameraError == null) {
-                        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-                        ViewfinderBrackets(Modifier.fillMaxSize())
-                    } else {
-                        Box(
-                            Modifier.fillMaxSize().padding(28.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                cameraError ?: "需要相机权限才能扫码",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.textSecondary,
-                            )
+                val finderSize = minOf(maxWidth, (maxHeight - 58.dp).coerceAtLeast(0.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier
+                            .size(finderSize)
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(palette.surface),
+                    ) {
+                        if (hasPermission && cameraError == null) {
+                            AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+                            ViewfinderBrackets(Modifier.fillMaxSize())
+                        } else {
+                            Box(
+                                Modifier.fillMaxSize().padding(12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    cameraError ?: "需要相机权限才能扫码",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                )
+                            }
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "对准电脑端显示的配对二维码",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textPrimary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
                 }
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    "对准电脑端显示的配对二维码",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = palette.textPrimary,
-                )
-                Spacer(Modifier.weight(1f))
             }
 
             Box(
@@ -228,7 +236,7 @@ fun ScanScreen(repo: BridgeRepository) {
                     .clip(RoundedCornerShape(999.dp))
                     .background(palette.surface)
                     .border(1.dp, palette.surfaceHi, RoundedCornerShape(999.dp))
-                    .clickable { repo.closeScan() },
+                    .clickable(onClick = onManual),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("手动配对", style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
@@ -253,8 +261,9 @@ fun ScanScreen(repo: BridgeRepository) {
 @Composable
 private fun ViewfinderBrackets(modifier: Modifier = Modifier) {
     Canvas(modifier) {
-        val inset = 22.dp.toPx()
-        val arm = 26.dp.toPx()
+        val side = minOf(size.width, size.height)
+        val inset = minOf(22.dp.toPx(), side * 0.1f)
+        val arm = minOf(26.dp.toPx(), side * 0.2f)
         val stroke = 3.dp.toPx()
         val left = inset
         val right = size.width - inset

@@ -52,10 +52,15 @@ class BridgeApi(private val client: OkHttpClient) {
         val json = try {
             if (text.isBlank()) JSONObject() else JSONObject(text)
         } catch (_: Exception) {
-            throw BridgeException("E_PROTOCOL", "服务器响应无法解析（HTTP ${response.code}）")
+            // The engine or an edge gateway may return a plain-text 401. It is
+            // not evidence that the bridge revoked the device token.
+            throw BridgeException(if (response.isSuccessful) "E_PROTOCOL" else "E_GATEWAY", "服务器响应无法解析（HTTP ${response.code}）")
         }
-        if (response.code == 401) {
+        if (response.code == 401 && json.optString("code") == "E_UNAUTHORIZED" && !json.optBoolean("ok", true)) {
             throw BridgeException("E_UNAUTHORIZED", json.optString("message").ifEmpty { "令牌已失效，请重新配对" })
+        }
+        if (!response.isSuccessful) {
+            throw BridgeException("E_GATEWAY", "中继或电脑端暂不可用（HTTP ${response.code}），原配对保留")
         }
         if (json.optBoolean("ok", true).not()) {
             throw BridgeException(
@@ -84,7 +89,13 @@ class BridgeApi(private val client: OkHttpClient) {
             baseOverride = base,
         )
 
-    suspend fun meta(token: String): JSONObject = call("GET", "/mobile/meta", token)
+    suspend fun meta(token: String): JSONObject {
+        val response = call("GET", "/mobile/meta", token)
+        if (!response.optBoolean("ok", false) || response.optJSONObject("device") == null || response.optJSONObject("server") == null) {
+            throw BridgeException("E_PROTOCOL", "电脑端身份响应不完整，原配对保留")
+        }
+        return response
+    }
 
     /** 审批（K2-A 只读列表）。 */
     suspend fun approvals(token: String): JSONObject = call("GET", "/mobile/approvals", token)
@@ -159,7 +170,7 @@ class BridgeApi(private val client: OkHttpClient) {
             JSONObject()
                 .put("text", text).put("mode", mode)
                 .put("requestId", requestId)
-                .put("clientTimeZone", java.util.TimeZone.getDefault().id),
+                .put("clientTimeZone", safeTimeZone()),
         )
 
     suspend fun cancel(token: String, sessionId: String): JSONObject =

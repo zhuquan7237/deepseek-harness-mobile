@@ -109,10 +109,9 @@ class EventStream(private val client: OkHttpClient, private val scope: Coroutine
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.w(TAG, "ws failure code=${response?.code} ${t.message}")
                 if (response?.code == 401 && generationAtOpen == generation && !stopped) {
-                    stopInternal()
-                    val stoppedGeneration = generation
-                    scope.launch { if (generation == stoppedGeneration && stopped) onUnauthorized?.invoke() }
-                    return
+                    // Upgrade failures can be an engine/edge 401, not actual revocation.
+                    // Let REST meta verify the device token before discarding it.
+                    scope.launch { if (generationAtOpen == generation && !stopped) onUnauthorized?.invoke() }
                 }
                 schedule(generationAtOpen)
             }

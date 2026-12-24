@@ -1094,6 +1094,32 @@ fun isInjectedContext(text: String): Boolean =
         return "https://$DIRECT_RELAY_HOST:8443$path"
     }
 
+    /** Current Alibaba relay aliases: preserve the same mount, never forward a token to an arbitrary host. */
+    fun relayCandidates(base: String): List<String> {
+        val u = runCatching { URI(base) }.getOrNull() ?: return listOf(base)
+        val path = u.path.orEmpty().trimEnd('/')
+        val known = setOf(DIRECT_RELAY_HOST, CF_RELAY_HOST, LEGACY_CF_HOST, NAV_RELAY_HOST)
+        if (u.scheme != "https" || u.host?.lowercase() !in known || !Regex("/m/[A-Za-z0-9_-]{1,128}").matches(path)) return listOf(base)
+        val nav = "https://$NAV_RELAY_HOST$path"
+        val cf = "https://$CF_RELAY_HOST$path"
+        val cn = "https://$DIRECT_RELAY_HOST:8443$path"
+        return (if (isLegacyRelayBase(base)) listOf(nav, base, cf, cn) else listOf(base, nav, cf, cn)).distinct()
+    }
+
+    fun normalizePairBase(raw: String): String? = runCatching {
+        val u = URI(raw)
+        val origin = originOf(raw) ?: return null
+        if (u.rawUserInfo != null || u.fragment != null) return null
+        val path = u.path.orEmpty().trimEnd('/')
+        val cleaned = path.replace(Regex("/mobile$"), "")
+        if (cleaned.contains("..") || cleaned.contains("//")) return null
+        (origin + cleaned).trimEnd('/')
+    }.getOrNull()
+
+    /** Same-mount aliases can be retried with the current token, no re-pair prompt. */
+    fun needsLegacyRepair(base: String): Boolean = isLegacyRelayBase(base) && relayCandidates(base).size == 1
+
+    const val NAV_RELAY_HOST = "nav-cn.zhuquan.xyz"
     const val DIRECT_RELAY_HOST = "cn.zhuquan.xyz"
     const val CF_RELAY_HOST = "relay.zhuquan.xyz"
     const val LEGACY_CF_HOST = "m.zhuquan.xyz"

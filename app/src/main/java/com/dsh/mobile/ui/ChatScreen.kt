@@ -51,7 +51,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import android.graphics.BitmapFactory
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -177,6 +176,8 @@ import com.dsh.mobile.data.QuestionItem
 import com.dsh.mobile.ui.theme.LocalDsh
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -285,7 +286,26 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
     var viewingBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var viewingGif by remember { mutableStateOf<Drawable?>(null) }
     var viewingLoading by remember { mutableStateOf(false) }
+    var previewGeneration by remember { mutableLongStateOf(0L) }
+    var previewJob by remember { mutableStateOf<Job?>(null) }
+    fun sourceSession(s: AppState) = PreviewSession(s.base, s.device?.id.orEmpty(), s.sessionId.orEmpty())
+    val previewSession = sourceSession(state)
+    fun closeFile() {
+        previewGeneration += 1L
+        previewJob?.cancel()
+        previewJob = null
+        viewing = null
+    }
+    LaunchedEffect(previewSession) {
+        // ChatBody may remain composed across createSession(); an old response
+        // must not show a file from another computer/session after that transition.
+        closeFile()
+    }
     val openFile: (SessionFile) -> Unit = { file ->
+        previewJob?.cancel()
+        previewGeneration += 1L
+        val generation = previewGeneration
+        val session = previewSession
         filesSheet = false
         viewing = file
         viewingUrl = null
@@ -293,51 +313,66 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
         viewingBitmap = null
         viewingGif = null
         viewingLoading = true
-        scope.launch {
+        previewJob = scope.launch {
+            fun current() = generation == previewGeneration && viewing == file &&
+                sourceSession(repo.state.value) == session
             val kind = Wire.fileKind(file.name)
-            val key = file.path + "@" + file.mtime
-            when {
-                kind == "image" -> {
-                    // 缓存命中直接上屏（重开图零等待）
-                    val cached = PreviewCache.image(key)
-                    if (cached != null) {
-                        viewingBitmap = cached
-                    } else {
-                        val bytes = repo.fetchFileBytes(file)
-                        if (bytes != null && file.name.endsWith(".gif", ignoreCase = true)) {
-                            val animated = withContext(Dispatchers.Default) { decodeAnimatedGif(bytes) }
-                            if (animated != null) {
-                                viewingGif = animated
-                            } else {
-                                viewingBitmap = decodePreviewBitmap(bytes)
+            val cacheKey = previewKey(session, file.path, file.mtime, file.size)
+            try {
+                when (kind) {
+                    "image" -> {
+                        val cached = PreviewCache.image(cacheKey)
+                        if (cached != null) {
+                            if (current()) viewingBitmap = cached
+                        } else {
+                            val bytes = repo.fetchFileBytes(file)
+                            if (bytes != null && current()) {
+                                val animated = if (file.name.endsWith(".gif", ignoreCase = true)) {
+                                    withContext(Dispatchers.Default) { decodeAnimatedGif(bytes) }
+                                } else null
+                                val decoded = if (animated == null) decodePreviewBitmap(bytes) else null
+                                if (current()) {
+                                    if (decoded != null) PreviewCache.putImage(cacheKey, decoded)
+                                    viewingGif = animated
+                                    viewingBitmap = decoded
+                                }
                             }
-                        } else if (bytes != null) {
-                            val decoded = decodePreviewBitmap(bytes)
-                            if (decoded != null) PreviewCache.putImage(key, decoded)
-                            viewingBitmap = decoded
                         }
                     }
-                }
-                kind == "text" -> {
-                    val cached = PreviewCache.text(key)
-                    val raw = cached ?: repo.fetchFileBytes(file)?.toString(Charsets.UTF_8)?.also { PreviewCache.putText(key, it) }
-                    viewingText = raw?.let {
-                        if (it.length > 800_000) it.take(800_000) + "\n\n……（内容过大，仅预览前 800 KB，完整内容请下载查看）" else it
+                    "text" -> {
+                        val cached = PreviewCache.text(cacheKey)
+                        val raw = cached ?: repo.fetchFileBytes(file)?.toString(Charsets.UTF_8)?.let { boundedPreviewText(it) }
+                        if (current()) {
+                            if (raw != null && cached == null) PreviewCache.putText(cacheKey, raw)
+                            viewingText = raw
+                        }
                     }
-                }
-                kind == "svg" -> {
-                    // SVG 走「内联 data 页」：之前的「深色页 + <img src=远端>」在这台设备
-                    // 上渲染不出来（内容区全黑）。内联后不依赖子资源请求，稳。
-                    val svg = runCatching { repo.fetchFileBytes(file)?.toString(Charsets.UTF_8) }.getOrNull()
-                    viewingUrl = if (svg != null && svg.isNotBlank() && svg.length <= 800_000) {
-                        dataUrlPage(inlineSvgPage(svg))
-                    } else {
-                        repo.fileUrlFor(file.path)
+                    "svg" -> {
+                        val svg = repo.fetchFileBytes(file)?.toString(Charsets.UTF_8)
+                        if (current()) {
+                            val url = if (!svg.isNullOrBlank() && svg.length <= 800_000) {
+                                dataUrlPage(inlineSvgPage(svg))
+                            } else {
+                                repo.fileUrlFor(file.path)
+                            }
+                            if (current()) viewingUrl = url
+                        }
                     }
+                    "html" -> {
+                        val url = repo.fileUrlFor(file.path)
+                        if (current()) viewingUrl = url
+                    }
+                    // Archives, office files, PDFs, etc. aren't images. Do not send
+                    // them into an <img> wrapper that silently displays blank.
+                    else -> Unit
                 }
-                else -> viewingUrl = repo.fileUrlFor(file.path)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The viewer shows a download fallback rather than a stuck spinner.
+            } finally {
+                if (current()) viewingLoading = false
             }
-            viewingLoading = false
         }
     }
     // 链接点击去向（0.4.6）：http(s) 交给浏览器；电脑上的文件路径 → 直接开预览。
@@ -408,7 +443,7 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
             reeditAt != null -> reeditAt = null
             pendingEdit != null -> pendingEdit = null
             attachPeekAt != null -> attachPeekAt = null
-            viewing != null -> viewing = null
+            viewing != null -> closeFile()
             filesSheet -> filesSheet = false
             preview != null -> preview = null
             else -> repo.closeSession()
@@ -509,7 +544,7 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
                 title = deviceTitle(state),
                 meta = connMetaText(state),
                 metaDot = true,
-                metaConn = state.conn,
+                metaConn = if (state.syncing && state.conn == Conn.ONLINE) Conn.CONNECTING else state.conn,
                 metaChevron = false,
                 modifier = Modifier.weight(1f),
                 // S2 §3.2：点中部打开「会话设置」（电脑/连接/模型/重连都在里面）
@@ -523,7 +558,7 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
             CircleButton(Icons.Outlined.MoreVert, "更多", container = false, size = 48.dp, iconSize = 22.dp) { showActions = true }
         }
         // 0.4.6：把「链接去向」注入给消息渲染层——Markdown 链接、交付物卡片都读它。
-        CompositionLocalProvider(LocalDshLinkHandler provides linkHandler) {
+        CompositionLocalProvider(LocalDshLinkHandler provides linkHandler, LocalPreviewSession provides previewSession) {
             MessageList(
                 state = state,
                 onCopy = { text ->
@@ -658,7 +693,11 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
         BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
             // 面板高度跟着"键盘顶起来后还剩多少"走：最高只占可用空间的六成，
             // 之前写死 480dp，键盘一弹就把面板顶到屏幕最上面去了（用户反馈）。
-            val panelMax = (maxHeight * 0.62f).coerceIn(240.dp, 400.dp)
+            // In landscape or with a full-height keyboard, the previous 240 dp
+            // minimum plus the 78 dp bottom gap could exceed the actual viewport.
+            val bottomGap = minOf(78.dp, maxHeight * 0.20f)
+            val panelMax = minOf((maxHeight * 0.72f), (maxHeight - bottomGap - 12.dp))
+                .coerceIn(0.dp, 400.dp)
             Box(
                 Modifier
                     .fillMaxSize()
@@ -670,8 +709,8 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 12.dp, bottom = 78.dp)
-                    .width(300.dp)
+                    .padding(start = 12.dp, end = 12.dp, bottom = bottomGap)
+                    .width(minOf(300.dp, (maxWidth - 24.dp).coerceAtLeast(0.dp)))
                     .heightIn(max = panelMax)
                     .border(1.dp, palette.textSecondary.copy(alpha = 0.22f), RoundedCornerShape(20.dp)),
                 shape = RoundedCornerShape(20.dp),
@@ -861,8 +900,14 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
             bitmap = viewingBitmap,
             gif = viewingGif,
             loading = viewingLoading,
-            onClose = { viewing = null },
-            onDownload = { scope.launch { repo.downloadSessionFile(file) } },
+            onClose = { closeFile() },
+            onDownload = {
+                if (viewing == file && sourceSession(repo.state.value) == previewSession) {
+                    scope.launch {
+                        if (viewing == file && sourceSession(repo.state.value) == previewSession) repo.downloadSessionFile(file)
+                    }
+                }
+            },
         )
     }
     // 常驻挂着：这样关闭时也能播完滑出动画，而不是瞬间消失
@@ -2443,12 +2488,7 @@ private fun GraphicPreviewOverlay(artifact: Wire.Artifact, onClose: () -> Unit, 
 private fun artifactPage(artifact: Wire.Artifact): String = if (artifact.kind != "svg") {
     artifact.markup
 } else {
-                """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>html,body{margin:0;padding:0;background:#ffffff;}
-.center{position:fixed;top:0;left:0;right:0;bottom:0;text-align:center;white-space:nowrap;}
-.center::before{content:"";display:inline-block;height:100%;width:0;vertical-align:middle;}
-svg{display:inline-block !important;vertical-align:middle !important;max-width:92vw;height:auto !important;}</style></head>
-<body><div class="center">${artifact.markup}</div></body></html>"""
+    inlineSvgPage(artifact.markup, background = "#ffffff")
 }
 
 /** 顶栏主标题 = 正在连的这台电脑（昵称优先，其次电脑自己的名字）。 */
@@ -2457,7 +2497,8 @@ private fun deviceTitle(state: AppState): String =
 
 /** 副标题 = 连接与任务状态（评审：先让人确认连的哪台电脑、它闲不闲）。 */
 private fun connMetaText(state: AppState): String = when {
-    state.conn != Conn.ONLINE -> "重连中…"
+    state.conn == Conn.OFFLINE -> "未连接 · 点此查看连接"
+    state.conn == Conn.CONNECTING -> "重连中…"
     // 刚连上、还在补齐权威状态：别用"已连接"冒充"恢复完整"（C01/G01）。
     state.syncing -> "已连接 · 正在补齐…"
     // 评审 §1（2026-09-27）：顶部只留连接状态——执行详情集中在任务条一处，不再三处重复。
@@ -3449,8 +3490,8 @@ private fun ModelMenu(
                 color = palette.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.weight(1f))
             if (defaultMode) {
                 MenuPill(
                     palette,

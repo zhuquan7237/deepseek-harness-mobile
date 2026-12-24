@@ -15,6 +15,9 @@ import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.widget.ImageView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,6 +25,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +40,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -55,6 +61,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,11 +70,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -82,6 +92,7 @@ import com.dsh.mobile.data.SessionFile
 import com.dsh.mobile.data.Wire
 import com.dsh.mobile.ui.theme.LocalDsh
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 
@@ -93,7 +104,7 @@ import java.nio.ByteBuffer
  *
  * 流畅度上的三条经验（真机反馈“预览很卡”）：
  *  1. 图片不再走 WebView：原生解码 + 下采样 + LRU 缓存，捏合缩放只走合成层；
- *  2. WebView 全局复用 + HTTP 校验缓存（桥接发 ETag/304），重开几乎即显；
+ *  2. WebView 每个预览单独生命周期，HTTP 校验缓存保留；离开不会暂停其它 WebView；
  *  3. 预览打开前先取票据（打开会话时预取），点开第一帧就开始加载。
  */
 
@@ -165,8 +176,8 @@ fun SessionFilesSheet(
                     modifier = Modifier.padding(vertical = 24.dp),
                 )
             } else {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    files.forEach { file ->
+                LazyColumn(Modifier.weight(1f, fill = false)) {
+                    items(files) { file ->
                         FileListRow(
                             file = file,
                             onOpen = { onOpen(file) },
@@ -211,7 +222,7 @@ private fun FileListRow(file: SessionFile, onOpen: () -> Unit, onDownload: () ->
             )
         }
         Spacer(Modifier.width(6.dp))
-        CircleButton(Icons.Outlined.Download, "下载") { onDownload() }
+        CircleButton(Icons.Outlined.Download, "下载", size = 48.dp) { onDownload() }
     }
 }
 
@@ -243,49 +254,68 @@ private fun ExtChip(name: String) {
 // ----------------------------------------------------------------- 预览缓存与解码
 
 /** 预览用的小缓存：图片按 28MB LRU，文本留最近 8 个。 */
-object PreviewCache {
-    private val images = object : LruCache<String, Bitmap>(28 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
-    }
-    private val texts = object : LruCache<String, String>(8) {}
+internal val LocalPreviewSession = compositionLocalOf<PreviewSession?> { null }
 
-    fun image(key: String): Bitmap? = images.get(key)
-    fun putImage(key: String, bitmap: Bitmap) {
-        images.put(key, bitmap)
+internal object PreviewCache {
+    private val images = object : LruCache<PreviewKey, Bitmap>(28 * 1024) {
+        override fun sizeOf(key: PreviewKey, value: Bitmap): Int = (value.allocationByteCount / 1024).coerceAtLeast(1)
     }
-    fun text(key: String): String? = texts.get(key)
-    fun putText(key: String, text: String) {
-        texts.put(key, text)
-    }
+    private val texts = object : LruCache<PreviewKey, String>(8) {}
+
+    fun image(key: PreviewKey?): Bitmap? = key?.let { images.get(it) }
+    fun putImage(key: PreviewKey?, bitmap: Bitmap) { if (key != null) images.put(key, bitmap) }
+    fun text(key: PreviewKey?): String? = key?.let { texts.get(it) }
+    fun putText(key: PreviewKey?, text: String) { if (key != null) texts.put(key, text) }
 }
 
 /** 大图按屏宽下采样解码（IO 线程），避免动辄几十 MB 的位图把合成拖卡。 */
-suspend fun decodePreviewBitmap(bytes: ByteArray, maxDim: Int = 2200): Bitmap? = withContext(Dispatchers.IO) {
+suspend fun decodePreviewBitmap(bytes: ByteArray, maxDim: Int = 4096): Bitmap? = withContext(Dispatchers.IO) {
     try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        val dim = maxOf(bounds.outWidth, bounds.outHeight)
-        while (dim / (sample * 2) >= maxDim) sample *= 2
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-    } catch (t: Throwable) {
+        // ImageDecoder applies EXIF orientation and chooses exact dimensions on API 28+.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                val target = previewSize(info.size.width, info.size.height, maxDim)
+                    ?: throw IllegalArgumentException("无效的图片尺寸")
+                decoder.setTargetSize(target.width, target.height)
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        } else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val target = previewSize(bounds.outWidth, bounds.outHeight, maxDim) ?: return@withContext null
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = previewSample(bounds.outWidth, bounds.outHeight, target)
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    } catch (_: OutOfMemoryError) {
         null
     }
 }
 
-/** GIF 解码成可播放的 AnimatedImageDrawable（API 28+），失败返回 null（退回图片路径）。 */
+/** Animated GIFs are decoded within the same pixel budget and started only on the UI thread. */
 fun decodeAnimatedGif(bytes: ByteArray): Drawable? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
     return try {
         val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
-        val drawable = ImageDecoder.decodeDrawable(source)
+        val drawable = ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
+            val target = previewSize(info.size.width, info.size.height)
+                ?: throw IllegalArgumentException("无效的图片尺寸")
+            decoder.setTargetSize(target.width, target.height)
+        }
         if (drawable is AnimatedImageDrawable) {
             drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
-            drawable.start()
         }
         drawable
-    } catch (t: Throwable) {
+    } catch (_: Exception) {
+        null
+    } catch (_: OutOfMemoryError) {
         null
     }
 }
@@ -310,7 +340,9 @@ fun FileViewerOverlay(
     val palette = LocalDsh.current
     val kind = Wire.fileKind(file.name)
     // WebView 的真实加载进度（0-100）。用确定值进度条，不用无限动画。
-    var webProgress by remember(file.path) { mutableIntStateOf(0) }
+    var webProgress by remember(file.path, url) { mutableIntStateOf(0) }
+    var webFailed by remember(file.path, url) { mutableStateOf(false) }
+    var wrapText by remember(file.path) { mutableStateOf(true) }
     Box(Modifier.fillMaxSize().background(palette.bg)) {
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             Row(
@@ -319,7 +351,7 @@ fun FileViewerOverlay(
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircleButton(Icons.Outlined.Close, "关闭") { onClose() }
+                CircleButton(Icons.Outlined.Close, "关闭", size = 48.dp) { onClose() }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -332,7 +364,7 @@ fun FileViewerOverlay(
                     Text(fileSubtitle(file), style = MaterialTheme.typography.labelSmall, color = palette.textTertiary)
                 }
                 Spacer(Modifier.width(8.dp))
-                CircleButton(Icons.Outlined.Download, "下载") { onDownload() }
+                CircleButton(Icons.Outlined.Download, "下载", size = 48.dp) { onDownload() }
             }
             if (url != null && webProgress in 1..99) {
                 LinearProgressIndicator(
@@ -357,35 +389,51 @@ fun FileViewerOverlay(
                     loading -> Text("正在读取…", style = MaterialTheme.typography.bodyMedium, color = palette.textTertiary)
                     kind == "text" -> {
                         if (text == null) {
-                            ViewerHint("读取失败，可以点右上角下载后再看") { }
+                            ViewerHint("读取失败，可以下载后再看", onDownload)
                         } else {
-                            Column(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(palette.surface)
-                                    .verticalScroll(rememberScrollState())
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(14.dp),
-                            ) {
+                            Column(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(palette.surface)) {
                                 Text(
-                                    text,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.5.sp,
-                                    color = palette.textPrimary,
+                                    if (wrapText) "自动换行 · 点击关闭" else "横向滚动 · 点击换行",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.accent,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        .clickable { wrapText = !wrapText }.padding(horizontal = 14.dp, vertical = 12.dp),
                                 )
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth().weight(1f)
+                                        .verticalScroll(rememberScrollState())
+                                        .then(if (wrapText) Modifier else Modifier.horizontalScroll(rememberScrollState()))
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                ) {
+                                    SelectionContainer {
+                                        Text(
+                                            text,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 13.sp,
+                                            lineHeight = 20.sp,
+                                            softWrap = wrapText,
+                                            color = palette.textPrimary,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                     kind == "image" -> {
                         if (bitmap == null && gif == null) {
-                            ViewerHint("图片读取失败，可以点右上角下载后再看") { }
+                            ViewerHint("图片读取失败，可以下载后再看", onDownload)
                         } else {
-                            ImagePreview(bitmap = bitmap, gif = gif, modifier = Modifier.fillMaxSize())
+                            ImagePreview(bitmap = bitmap, gif = gif, description = file.name, modifier = Modifier.fillMaxSize())
                         }
                     }
-                    url != null -> WebPreview(url, kind, Modifier.fillMaxSize()) { webProgress = it }
-                    else -> ViewerHint("这个格式没法直接预览，先下载再用其它应用打开") { }
+                    url != null && !webFailed -> WebPreview(
+                        url, kind, Modifier.fillMaxSize(),
+                        onProgress = { webProgress = it },
+                        onFailure = { webFailed = true; webProgress = 100 },
+                    )
+                    webFailed || kind == "svg" || kind == "html" -> ViewerHint("预览页面加载失败，可以下载后查看", onDownload)
+                    else -> ViewerHint("这个格式没法直接预览，先下载再用其它应用打开", onDownload)
                 }
             }
         }
@@ -406,6 +454,13 @@ private fun ViewerHint(message: String, action: () -> Unit) {
             color = palette.textSecondary,
             modifier = Modifier.padding(vertical = 6.dp),
         )
+        Text(
+            "下载文件",
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.accent,
+            modifier = Modifier.heightIn(min = 48.dp).clickable(onClick = action)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        )
     }
 }
 
@@ -415,87 +470,86 @@ private fun ViewerHint(message: String, action: () -> Unit) {
  * 手势期间逐帧都跟得上——这就是“不流畅”最直接的解法。
  */
 @Composable
-private fun ImagePreview(bitmap: Bitmap?, gif: Drawable?, modifier: Modifier = Modifier) {
+private fun ImagePreview(bitmap: Bitmap?, gif: Drawable?, description: String, modifier: Modifier = Modifier) {
     val palette = LocalDsh.current
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
+    var transform by remember(bitmap, gif) { mutableStateOf(PreviewTransform()) }
     var boxW by remember { mutableIntStateOf(0) }
     var boxH by remember { mutableIntStateOf(0) }
+    val imageWidth = (bitmap?.width ?: gif?.intrinsicWidth ?: 0).toFloat()
+    val imageHeight = (bitmap?.height ?: gif?.intrinsicHeight ?: 0).toFloat()
+    fun fit() = previewFit(boxW.toFloat(), boxH.toFloat(), imageWidth, imageHeight)
+    fun change(zoom: Float, panX: Float, panY: Float, cx: Float, cy: Float) {
+        transform = previewGesture(transform, zoom, panX, panY, cx, cy, boxW.toFloat(), boxH.toFloat(), fit())
+    }
     Box(
         modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(palette.surface)
+            .background(palette.previewMat)
             .onSizeChanged {
                 boxW = it.width
                 boxH = it.height
+                transform = previewClamp(transform, boxW.toFloat(), boxH.toFloat(), fit())
             }
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val next = (scale * zoom).coerceIn(1f, 6f)
-                    if (next <= 1.02f) {
-                        scale = 1f
-                        offsetX = 0f
-                        offsetY = 0f
-                    } else {
-                        scale = next
-                        val maxX = boxW * (scale - 1f) / 2f
-                        val maxY = boxH * (scale - 1f) / 2f
-                        offsetX = (offsetX + pan.x).coerceIn(-maxX, maxX)
-                        offsetY = (offsetY + pan.y).coerceIn(-maxY, maxY)
-                    }
+            .pointerInput(bitmap, gif) {
+                detectTransformGestures { centroid, pan, zoom, _ ->
+                    change(zoom, pan.x, pan.y, centroid.x, centroid.y)
                 }
             }
-            .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = {
-                    if (scale > 1.05f) {
-                        scale = 1f
-                        offsetX = 0f
-                        offsetY = 0f
-                    } else {
-                        scale = 2.5f
-                    }
+            .pointerInput(bitmap, gif) {
+                detectTapGestures(onDoubleTap = { at ->
+                    if (transform.scale > 1.05f) transform = PreviewTransform()
+                    else change(2.5f, 0f, 0f, at.x, at.y)
                 })
             },
         contentAlignment = Alignment.Center,
     ) {
-        val transform = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offsetX
-                translationY = offsetY
-            }
+        val layer = Modifier.fillMaxSize().graphicsLayer {
+            scaleX = transform.scale
+            scaleY = transform.scale
+            translationX = transform.x
+            translationY = transform.y
+        }
         when {
-            gif != null -> AndroidView(
-                modifier = transform,
-                factory = { context ->
-                    ImageView(context).apply {
-                        setImageDrawable(gif)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                    }
-                },
-            )
+            gif != null -> {
+                AndroidView(
+                    modifier = layer,
+                    factory = { context ->
+                        ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+                    },
+                    update = { view ->
+                        view.contentDescription = description
+                        if (view.drawable !== gif) view.setImageDrawable(gif)
+                        if (gif is AnimatedImageDrawable) gif.start()
+                    },
+                )
+                DisposableEffect(gif) {
+                    onDispose { if (gif is AnimatedImageDrawable) gif.stop() }
+                }
+            }
             bitmap != null -> Image(
                 bitmap = bitmap.asImageBitmap(),
-                contentDescription = null,
-                modifier = transform,
+                contentDescription = description,
+                modifier = layer,
                 contentScale = ContentScale.Fit,
+                filterQuality = FilterQuality.High,
             )
         }
+        Text(
+            if (transform.scale > 1.02f) "双击恢复" else "双指缩放 · 双击放大",
+            color = palette.textSecondary,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp)
+                .clip(RoundedCornerShape(999.dp)).background(palette.surface.copy(alpha = 0.88f))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        )
     }
 }
 
 /**
- * 预览共用一个 WebView：冷建一次要几百毫秒，复用后重开（含三方的 3D 页面）
- * 基本即显。页面在后台会被暂停计时器，不空烧 CPU。
+ * A preview owns its WebView; HTTP validation cache still works across instances.
+ * WebView.pauseTimers() is process-wide, so the old singleton could freeze KaTeX
+ * rendering or other previews after closing one file, and retain an old Activity.
  */
-private object WebPreviewPool {
-    var view: WebView? = null
-    var onProgress: ((Int) -> Unit)? = null
-}
-
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun WebPreview(
@@ -503,15 +557,14 @@ private fun WebPreview(
     kind: String,
     modifier: Modifier = Modifier,
     onProgress: (Int) -> Unit,
+    onFailure: () -> Unit,
 ) {
-    AndroidView(
-        modifier = modifier.clip(RoundedCornerShape(16.dp)),
-        factory = { context ->
-            val existing = WebPreviewPool.view
-            if (existing != null) {
-                (existing.parent as? ViewGroup)?.removeView(existing)
-                existing
-            } else {
+    val progress = rememberUpdatedState(onProgress)
+    val failed = rememberUpdatedState(onFailure)
+    key(url, kind) {
+        AndroidView(
+            modifier = modifier.clip(RoundedCornerShape(16.dp)),
+            factory = { context ->
                 WebView(context).apply {
                     settings.domStorageEnabled = true
                     settings.allowFileAccess = false
@@ -522,52 +575,47 @@ private fun WebPreview(
                     settings.displayZoomControls = false
                     settings.cacheMode = WebSettings.LOAD_DEFAULT
                     settings.javaScriptCanOpenWindowsAutomatically = false
+                    // Interactive SVG and HTML still support their own animations.
+                    settings.javaScriptEnabled = kind == "html" || kind == "svg"
                     setBackgroundColor(AndroidColor.parseColor("#101114"))
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, url: String?) {
-                            WebPreviewPool.onProgress?.invoke(100)
+                            progress.value(100)
+                        }
+                        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                            if (request.isForMainFrame) failed.value()
+                        }
+                        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                            if (request.isForMainFrame) failed.value()
                         }
                     }
                     webChromeClient = object : WebChromeClient() {
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                            WebPreviewPool.onProgress?.invoke(newProgress)
+                            progress.value(newProgress)
                         }
                     }
+                    // Preserve the existing bridge ticket-cookie mechanism; no
+                    // new identity or permission is introduced by rendering.
                     CookieManager.getInstance().setAcceptCookie(true)
-                }.also { WebPreviewPool.view = it }
-            }
-        },
-        update = { web ->
-            // 每次组合都指向当前的进度回调（池里的 WebView 生命周期更长）。
-            WebPreviewPool.onProgress = onProgress
-            if (web.tag != url) {
-                web.tag = url
+                    val ticket = url.substringAfter("?t=", "")
+                    if (ticket.isNotEmpty()) {
+                        CookieManager.getInstance().setCookie(url.substringBefore("?t="), "dsht=$ticket")
+                    }
+                    if (kind == "html" || url.startsWith("data:")) loadUrl(url)
+                    else loadDataWithBaseURL(url, filePage(url), "text/html", "utf-8", null)
+                }
+            },
+            onReset = null,
+            onRelease = { web ->
                 web.stopLoading()
-                // svg 也要开脚本：模型生成的互动 SVG（动画/声音按钮）靠它动起来（0.4.7）；
-                // 脚本出错最多是不动，静态骨架照常显示。
-                web.settings.javaScriptEnabled = kind == "html" || kind == "svg"
-                // 子资源请求要靠 cookie 带票据（URL 上的 ?t= 只覆盖首帧请求）
-                val ticket = url.substringAfter("?t=", "")
-                if (ticket.isNotEmpty()) {
-                    CookieManager.getInstance().setCookie(url.substringBefore("?t="), "dsht=$ticket")
-                }
-                if (kind == "html" || url.startsWith("data:")) {
-                    web.loadUrl(url)
-                } else {
-                    web.loadDataWithBaseURL(url, filePage(url), "text/html", "utf-8", null)
-                }
-            }
-        },
-    )
-    DisposableEffect(url) {
-        val web = WebPreviewPool.view
-        web?.onResume()
-        web?.resumeTimers()
-        onDispose {
-            // 关掉预览后暂停页面（3D 场景的 rAF 循环不许在后台空转）
-            web?.onPause()
-            web?.pauseTimers()
-        }
+                web.onPause()
+                // The client may be composed elsewhere; never pause process-wide timers.
+                web.webChromeClient = null
+                web.webViewClient = WebViewClient()
+                web.destroy()
+            },
+            update = { },
+        )
     }
 }
 
@@ -580,8 +628,8 @@ private fun filePage(url: String): String =
 <style>html,body{margin:0;padding:0;background:#101114;}
 .center{position:fixed;top:0;left:0;right:0;bottom:0;text-align:center;white-space:nowrap;}
 .center::before{content:"";display:inline-block;height:100%;width:0;vertical-align:middle;}
-img{display:inline-block;vertical-align:middle;max-width:92vw;height:auto;}</style></head>
-<body><div class="center"><img src="$url"></div></body></html>"""
+#dsh-preview-center>img{display:inline-block;vertical-align:middle;max-width:92vw;max-height:92%;width:auto;height:auto;}</style></head>
+<body><div class="center" id="dsh-preview-center"><img src="$url"></div></body></html>"""
 
 /**
  * 把一段完整 HTML 打成 data: URL —— 聊天里的图形/网页预览与内联 SVG 文件预览都走它。
@@ -598,14 +646,14 @@ fun dataUrlPage(html: String): String {
  * 0.4.7：包装规则加 !important——SVG 自带的 `svg{…}` 样式（如 display:block）会劫持
  * 这两行，把内联的 svg 塌成不可见（coastal-cycling.svg 实案）；必须夺回 display/vertical-align。
  */
-fun inlineSvgPage(svg: String): String =
+fun inlineSvgPage(svg: String, background: String = "#101114"): String =
     """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<style>html,body{margin:0;padding:0;background:#101114;}
+<style>html,body{margin:0;padding:0;background:$background;}
 .center{position:fixed;top:0;left:0;right:0;bottom:0;text-align:center;white-space:nowrap;}
 .center::before{content:"";display:inline-block;height:100%;width:0;vertical-align:middle;}
-svg{display:inline-block !important;vertical-align:middle !important;max-width:92vw;height:auto !important;}</style></head>
-<body><div class="center">$svg</div></body></html>"""
+#dsh-preview-center>svg{display:inline-block !important;vertical-align:middle !important;max-width:92vw !important;max-height:92% !important;width:auto !important;height:auto !important;}</style></head>
+<body><div class="center" id="dsh-preview-center">$svg</div></body></html>"""
 
 /** 列表行与预览顶栏共用的副标题：有尺寸给「尺寸 · 时间」，没有就给类型名——别摆「0 B」。 */
 private fun fileSubtitle(file: SessionFile): String = when {
@@ -698,12 +746,13 @@ fun GeneratedImageBubble(
     onOpen: (String, Long) -> Unit,
 ) {
     val palette = LocalDsh.current
-    val key = "@generated/$name@0"
-    var bitmap by remember(name) { mutableStateOf(PreviewCache.image(key)) }
-    var bytesSize by remember(name) { mutableLongStateOf(0L) }
-    var failed by remember(name) { mutableStateOf(false) }
-    var attempt by remember(name) { mutableIntStateOf(0) }
-    LaunchedEffect(name, attempt) {
+    val session = LocalPreviewSession.current
+    val key = previewKey(session, "@generated/$name", 0L, 0L)
+    var bitmap by remember(session, name) { mutableStateOf(PreviewCache.image(key)) }
+    var bytesSize by remember(session, name) { mutableLongStateOf(0L) }
+    var failed by remember(session, name) { mutableStateOf(false) }
+    var attempt by remember(session, name) { mutableIntStateOf(0) }
+    LaunchedEffect(session, name, attempt) {
         if (bitmap != null) return@LaunchedEffect
         failed = false
         val bytes = fetch(name)
