@@ -1655,7 +1655,7 @@ private fun MessageRow(
             ) {
                 Column(
                     Modifier
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(DshShape.bubble)
                         .background(palette.bubbleUser)
                         .padding(
                             horizontal = if (row.images.isEmpty()) 14.dp else 6.dp,
@@ -1721,9 +1721,9 @@ private fun MessageRow(
             ) {
                 Box(
                     Modifier
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(DshShape.bubble)
                         .background(palette.accent.copy(alpha = 0.10f))
-                        .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                        .border(1.dp, palette.accent.copy(alpha = 0.45f), DshShape.bubble)
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Text(
@@ -1878,7 +1878,7 @@ private fun ReasoningRow(row: ChatRow) {
     ) {
         Row(
             Modifier
-                .clip(RoundedCornerShape(12.dp))
+                .clip(DshShape.card)
                 .clickable { open = !open }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1907,8 +1907,9 @@ private fun ReasoningRow(row: ChatRow) {
                 Modifier
                     .fillMaxWidth()
                     .padding(start = 8.dp, top = 4.dp, bottom = 6.dp, end = 0.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.surfaceHi)
+                    .clip(DshShape.card)
+                    .background(palette.traceBg)
+                    .border(1.dp, palette.divider, DshShape.card)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 Text(
@@ -1937,7 +1938,9 @@ private fun ToolRow(row: ChatRow, onPreview: (Wire.Artifact) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 3.dp, bottom = 3.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 3.dp, bottom = 3.dp)
+            .clip(DshShape.control).background(palette.toolBg)
+            .border(1.dp, palette.divider, DshShape.control).padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -1951,7 +1954,8 @@ private fun ToolRow(row: ChatRow, onPreview: (Wire.Artifact) -> Unit) {
             row.text,
             style = MaterialTheme.typography.bodySmall,
             color = palette.textSecondary,
-            maxLines = 1,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
         Text(
             row.detail,
@@ -1974,8 +1978,9 @@ private fun PreviewChip(kind: String, onClick: () -> Unit) {
     val palette = LocalDsh.current
     Row(
         Modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(palette.accent.copy(alpha = 0.12f))
+            .clip(DshShape.control)
+            .background(palette.selectedBg)
+            .border(1.dp, palette.divider, DshShape.control)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2208,9 +2213,9 @@ private fun ArtifactCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(DshShape.card)
             .background(palette.surface)
-            .border(1.dp, palette.divider, RoundedCornerShape(16.dp)),
+            .border(1.dp, palette.divider, DshShape.card),
     ) {
         Row(
             Modifier
@@ -2247,11 +2252,11 @@ private fun ArtifactCard(
                 Modifier
                     .fillMaxWidth()
                     .height(canvasH)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(DshShape.control)
                     .background(palette.previewMat)
                     // 晨纸主题下画布/卡面/页面底三级都是浅色：给画布一圈细边界，
                     // 三层空间关系才立得住（暗色主题同样无害）。
-                    .border(1.dp, palette.divider, RoundedCornerShape(10.dp))
+                    .border(1.dp, palette.divider, DshShape.control)
                     .clickable(onClick = onOpen),
             ) {
                 AndroidView(
@@ -2390,7 +2395,7 @@ private fun CardAction(
         Modifier
             .then(if (fill) Modifier.fillMaxWidth() else Modifier)
             .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(DshShape.control)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2437,11 +2442,11 @@ private fun GraphicPreviewOverlay(artifact: Wire.Artifact, onClose: () -> Unit, 
                     .weight(1f)
                     .padding(horizontal = 10.dp)
                     .padding(bottom = 10.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(DshShape.card)
                     .border(
                         1.dp,
                         palette.textSecondary.copy(alpha = 0.15f),
-                        RoundedCornerShape(14.dp),
+                        DshShape.card,
                     )
                     .background(Color.White),
             ) {

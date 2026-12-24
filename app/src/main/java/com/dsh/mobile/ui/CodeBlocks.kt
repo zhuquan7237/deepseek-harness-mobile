@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dsh.mobile.ui.theme.LocalDsh
+import com.dsh.mobile.ui.theme.DshShape
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -247,9 +248,9 @@ fun CodeCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(DshShape.card)
             .background(palette.surface)
-            .border(1.dp, palette.divider, RoundedCornerShape(14.dp)),
+            .border(1.dp, palette.divider, DshShape.card),
     ) {
         Row(
             Modifier
@@ -270,7 +271,7 @@ fun CodeCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = if (errorsOnly) palette.accent else palette.textTertiary,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(DshShape.control)
                         .background(if (errorsOnly) palette.accent.copy(alpha = 0.14f) else palette.surfaceHi)
                         .clickable { errorsOnly = !errorsOnly }
                         .padding(horizontal = 10.dp, vertical = 4.dp),

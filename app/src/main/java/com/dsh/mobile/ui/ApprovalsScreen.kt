@@ -1,6 +1,7 @@
 package com.dsh.mobile.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,7 @@ import com.dsh.mobile.data.AppState
 import com.dsh.mobile.data.BridgeRepository
 import com.dsh.mobile.data.Wire
 import com.dsh.mobile.ui.theme.LocalDsh
+import com.dsh.mobile.ui.theme.DshShape
 
 /**
  * 审批（K2-A 只读）：手机可以看到「什么在等电脑审批」与最近的处理结果，
@@ -98,8 +100,9 @@ private fun ApprovalCard(approval: ApprovalInfo, pending: Boolean) {
         Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (pending) palette.warn.copy(alpha = 0.12f) else palette.surface)
+            .clip(DshShape.card)
+            .background(if (pending) palette.warningBg else palette.surface)
+            .border(1.dp, if (pending) palette.warn.copy(alpha = 0.4f) else palette.divider, DshShape.card)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

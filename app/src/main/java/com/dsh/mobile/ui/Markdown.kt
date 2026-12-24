@@ -51,6 +51,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dsh.mobile.ui.theme.LocalDsh
+import com.dsh.mobile.ui.theme.DshShape
 
 /** 0.4.6：消息里链接的点击去向（ChatScreen 注入：http(s) 外开、电脑文件路径走预览）。 */
 val LocalDshLinkHandler = compositionLocalOf<((String) -> Unit)?> { null }
@@ -634,7 +635,7 @@ private fun headingStyle(level: Int) = when (level) {
 private fun TableBlock(table: MdBlock.Table, surface: Color, textColor: Color) {
     val palette = LocalDsh.current
     val border = palette.textTertiary.copy(alpha = 0.25f)
-    val shape = RoundedCornerShape(10.dp)
+    val shape = DshShape.control
     val columns = maxOf(table.header.size, table.rows.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         val viewportWidth = maxWidth
