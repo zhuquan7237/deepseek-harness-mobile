@@ -92,6 +92,10 @@ class SettingsStore(context: Context) {
 
     suspend fun savePair(base: String, token: String, device: JSONObject) {
         context.dshStore.edit { prefs ->
+            if (prefs[Keys.TOKEN] != token) {
+                prefs.remove(Keys.MODELS)
+                prefs.remove(Keys.PROVIDER_SYNC)
+            }
             prefs[Keys.BASE] = base
             prefs[Keys.TOKEN] = token
             prefs[Keys.DEVICE] = device.toString()
@@ -115,8 +119,8 @@ class SettingsStore(context: Context) {
     }
 
     /** 缓存模型文档，下次打开设置页/模型页直接就有内容。 */
-    suspend fun saveModels(json: String) {
-        context.dshStore.edit { prefs -> prefs[Keys.MODELS] = json }
+    suspend fun saveModels(token: String, json: String) {
+        context.dshStore.edit { prefs -> if (prefs[Keys.TOKEN] == token) prefs[Keys.MODELS] = json }
     }
 
     suspend fun saveOverlay(on: Boolean) {
@@ -182,6 +186,8 @@ class SettingsStore(context: Context) {
             prefs.remove(Keys.DEVICE)
             prefs.remove(Keys.SEQ)
             prefs.remove(Keys.EPOCH)
+            prefs.remove(Keys.MODELS)
+            prefs.remove(Keys.PROVIDER_SYNC)
         }
     }
 

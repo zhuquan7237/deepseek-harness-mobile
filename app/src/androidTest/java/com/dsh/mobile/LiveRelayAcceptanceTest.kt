@@ -70,6 +70,15 @@ class LiveRelayAcceptanceTest {
                 state.connected && state.view == com.dsh.mobile.data.View.SESSIONS && state.device != null && state.server?.hostName?.isNotBlank() == true
             }
             waitFor("live session list arrived") { repo.state.value.sessions.isNotEmpty() }
+            waitFor("live model catalog arrived automatically") { repo.state.value.doc != null && !repo.state.value.modelsLoading }
+            val state = repo.state.value
+            val liveApi = BridgeApi(OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build()).apply { this.base = state.base }
+            val expected = runBlocking {
+                com.dsh.mobile.data.Wire.parseModelDoc(liveApi.models(state.token!!).getJSONObject("doc"))
+            }
+            assertTrue("desktop/mobile catalog identical", expected.items.map { it.provider to it.modelId } ==
+                state.doc!!.items.map { it.provider to it.modelId })
+            println("DSH verified model count=" + expected.items.size)
         } finally { inst.runOnMainSync { repo.unpair() } }
     }
 

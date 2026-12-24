@@ -47,4 +47,10 @@ class SessionModelTest {
         // history 只有 ok/items/hasMore —— 模型不能从这里找（原来就是这里找错的）
         assertNull(Wire.sessionModel(JSONObject("""{"ok":true,"items":[],"hasMore":false}""")))
     }
+    @Test fun effortComesFromNextNotThePreviousModel() {
+        val s = Wire.parseSession(session(""""modelSelection":{"lastUsed":{"provider":"old","model":"old","reasoningEffort":"low"},"next":{"provider":"new","model":"new","reasoningEffort":"high"}}"""))
+        assertEquals("new", s.modelId)
+        assertEquals("high", s.reasoningEffort)
+    }
+
 }

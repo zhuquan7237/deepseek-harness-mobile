@@ -87,6 +87,7 @@ data class SessionSummary(
     val preview: String = "",
     /** 「跑完但还没打开」——列表上点一个小圆点（引擎在打开/再次开跑时清）。 */
     val completed: Boolean = false,
+    val reasoningEffort: String = "",
 )
 
 /**

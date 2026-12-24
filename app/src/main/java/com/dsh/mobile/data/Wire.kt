@@ -85,6 +85,7 @@ object Wire {
             fileCount = json.optInt("producedFiles", 0),
             preview = json.optString("preview"),
             completed = json.optBoolean("completed", false),
+            reasoningEffort = sessionModelPick(json)?.optString("reasoningEffort").orEmpty(),
         )
     }
 
@@ -113,12 +114,16 @@ object Wire {
      * 注意：**history 响应里没有这个字段**（只有 ok/items/hasMore），
      * 之前就是去 history 里找，所以打开历史会话时模型一直是空的。
      */
-    fun sessionModel(json: JSONObject): Pair<String, String>? {
+    private fun sessionModelPick(json: JSONObject): JSONObject? {
         val selection = json.optJSONObject("projections")
             ?.optJSONObject("values")
             ?.optJSONObject("modelSelection")
             ?: return null
-        val pick = selection.optJSONObject("next") ?: selection.optJSONObject("lastUsed") ?: return null
+        return selection.optJSONObject("next") ?: selection.optJSONObject("lastUsed")
+    }
+
+    fun sessionModel(json: JSONObject): Pair<String, String>? {
+        val pick = sessionModelPick(json) ?: return null
         val provider = pick.optString("provider")
         val model = pick.optString("model")
         return if (provider.isNotEmpty() && model.isNotEmpty()) provider to model else null

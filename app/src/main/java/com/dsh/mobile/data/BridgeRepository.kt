@@ -352,7 +352,7 @@ class BridgeRepository(context: Context) {
             Triple(stored.defaultProvider, it, stored.defaultLabel.ifBlank { it })
         }
         // 先把上次缓存的模型文档放回内存：设置页/模型页一打开就有内容，不再"未读取"
-        val cachedDoc = stored.modelsJson.takeIf { it.isNotBlank() }?.let { raw ->
+        val cachedDoc = stored.modelsJson.takeIf { stored.token.isNotBlank() && it.isNotBlank() }?.let { raw ->
             runCatching { Wire.parseModelDoc(org.json.JSONObject(raw)) }.getOrNull()
         }
         _state.update {
@@ -394,6 +394,7 @@ class BridgeRepository(context: Context) {
         // Restore the event stream immediately; metadata can be slow over a
         // relay and is not a prerequisite to the authenticated WS handshake.
         connect()
+        loadModels(quiet = true)
         loadSessions()
         loadQuestions(quiet = true)
         scope.launch { refreshMeta(quiet = false) }
@@ -405,10 +406,12 @@ class BridgeRepository(context: Context) {
             // 当前会话历史），补完才收回「正在补齐…」。绿点=恢复完整，不再=握手成功。
             _state.update { it.copy(syncing = true) }
             try {
+                loadModels(quiet = true)
                 refreshMeta(quiet = true)
-                loadSessions()
+                loadSessions(invalidate = true)
                 loadQuestions(quiet = true)
-                _state.value.sessionId?.let { fetchHistory(it, quiet = true) }
+                _state.value.sessionId?.let { fetchHistory(it, quiet = true); loadSessionFiles(it, quiet = true) }
+                loadApprovals(quiet = true)
                 // 列表/提问各自异步落地，给它们一小段窗口（都是轻接口）
                 kotlinx.coroutines.delay(700)
             } finally {
@@ -507,6 +510,7 @@ class BridgeRepository(context: Context) {
                 if (token.isBlank() || device == null) {
                     throw BridgeException("E_PAIRING", "配对响应不完整，请重试")
                 }
+                resetModelSync()
                 store.savePair(used, token, device)
                 // Do not send a new device token to routes from a previous pairing.
                 routeBook.fromJson("")
@@ -525,6 +529,9 @@ class BridgeRepository(context: Context) {
                         token = token,
                         device = Wire.parseDevice(device),
                         scopes = Wire.parseDevice(device).scopes,
+                        doc = null,
+                        modelsLoading = false,
+                        modelsSaving = false,
                         sessionId = null,
                         sessionTitle = "",
                         history = emptyList(),
@@ -534,6 +541,7 @@ class BridgeRepository(context: Context) {
                 }
                 toast("配对成功")
                 connect()
+                loadModels(quiet = true)
                 loadSessions()
                 scope.launch { refreshMeta(quiet = true) }
             } catch (error: Exception) {
@@ -606,6 +614,7 @@ class BridgeRepository(context: Context) {
 
     /** Forget the binding locally (the desktop keeps its record until revoked). */
     fun unpair() {
+        resetModelSync()
         stream.stop()
         liveBuffer.clear()
         savedLive.clear()
@@ -854,8 +863,14 @@ class BridgeRepository(context: Context) {
             connect()
             return
         }
-        loadSessions()
-        s.sessionId?.let { sid -> scope.launch { fetchHistory(sid, quiet = true) } }
+        loadModels(quiet = true)
+        loadSessions(invalidate = true)
+        loadQuestions(quiet = true)
+        loadApprovals(quiet = true)
+        s.sessionId?.let { sid ->
+            scope.launch { fetchHistory(sid, quiet = true) }
+            loadSessionFiles(sid, quiet = true)
+        }
     }
 
     private suspend fun refreshMeta(quiet: Boolean): Boolean {
@@ -912,38 +927,58 @@ class BridgeRepository(context: Context) {
     private var sessionsJob: Job? = null
     /** 在途列表请求的身份(见 [SessionsReload])。 */
     private var sessionsInFlightKey: String? = null
+    private var sessionsGeneration = 0L
+    private var sessionsPending = false
 
     /** 新建会话的默认模型选择：后台套用，首条消息发送前等它落地（保住默认模型语义）。 */
     private var modelSelectJob: Job? = null
     private var modelSelectSid: String? = null
+    private var modelSelectionGeneration = 0L
 
-    fun loadSessions(query: String = _state.value.search) {
+    fun loadSessions(query: String = _state.value.search, invalidate: Boolean = false) {
         val token = _state.value.token ?: return
-        val key = SessionsReload.key(token, query)
+        val base = api.base
+        val key = SessionsReload.key(token, "$base|$query")
         // 同一份数据已经在路上：什么都不做，等它回来。
         // 以前这里是无条件 cancel-and-restart，而引擎事件流一个回合会来好几帧 notify、
         // 每帧都调这个函数，于是同一份列表被反复重发（中继实测 1.09 秒 6 次），
         // 每次都在桌面端引擎的队列后面重新排一次。
         // 换查询串或换 token 仍然走 cancel —— 那才是「新请求取代旧请求」。
         if (SessionsReload.decide(sessionsInFlightKey, sessionsJob?.isActive == true, key) == SessionsReload.Verdict.REUSE) {
+            if (invalidate) sessionsPending = true
             return
         }
         sessionsJob?.cancel()
         sessionsInFlightKey = key
+        sessionsPending = false
+        val generation = ++sessionsGeneration
+        val selectionAtRequest = modelSelectionGeneration
+        fun current() = _state.value.token == token && api.base == base && sessionsGeneration == generation
         sessionsJob = scope.launch {
             _state.update { it.copy(sessionsLoading = true) }
             try {
                 val json = api.sessions(token, query)
                 val list = withContext(Dispatchers.Default) { Wire.parseSessions(json) }
-                _state.update {
-                    if (query.isBlank()) {
-                        // 全量列表留一份当「搜索降级」的底料
-                        it.copy(sessions = list, searchBase = list, searchDegraded = false, sessionsLoading = false)
-                    } else {
-                        it.copy(sessions = list, searchDegraded = false, sessionsLoading = false)
+                if (!current()) return@launch
+                _state.update { st ->
+                    val safeList = if (modelSelectionGeneration == selectionAtRequest) list else list.map { incoming ->
+                        val newer = (st.sessions + st.searchBase).firstOrNull { it.sessionId == incoming.sessionId }
+                        if (newer == null) incoming else incoming.copy(modelProvider = newer.modelProvider, modelId = newer.modelId, reasoningEffort = newer.reasoningEffort)
                     }
+                    val updated = if (query.isBlank()) st.copy(sessions = safeList, searchBase = safeList, searchDegraded = false, sessionsLoading = false)
+                    else st.copy(sessions = safeList, searchDegraded = false, sessionsLoading = false)
+                    val open = safeList.firstOrNull { it.sessionId == st.sessionId } ?: return@update updated
+                    val useSelection = modelSelectionGeneration == selectionAtRequest &&
+                        open.modelProvider.isNotBlank() && open.modelId.isNotBlank()
+                    val label = st.doc?.items?.firstOrNull { it.provider == open.modelProvider && it.modelId == open.modelId }?.name ?: open.modelId
+                    updated.copy(sessionTitle = open.title, sessionCwd = open.cwd.ifBlank { st.sessionCwd },
+                        modelProvider = if (useSelection) open.modelProvider else st.modelProvider,
+                        modelId = if (useSelection) open.modelId else st.modelId,
+                        modelLabel = if (useSelection) label else st.modelLabel,
+                        reasoningEffort = if (useSelection) open.reasoningEffort else st.reasoningEffort)
                 }
             } catch (error: BridgeException) {
+                if (!current()) return@launch
                 if (query.isNotBlank() && isSearchDisabled(error)) {
                     degradeSearchToTitle(query)
                     return@launch
@@ -952,8 +987,15 @@ class BridgeRepository(context: Context) {
                 handleApiError(error, "读取会话失败")
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
+                if (!current()) return@launch
                 _state.update { it.copy(sessionsLoading = false) }
                 fail("sessions", "读取会话失败：${error.message ?: "网络错误"}")
+            } finally {
+                if (current() && sessionsPending) {
+                    sessionsPending = false
+                    sessionsJob = null
+                    loadSessions(query, invalidate = false)
+                }
             }
         }
     }
@@ -1124,6 +1166,7 @@ class BridgeRepository(context: Context) {
                 modelProvider = provider,
                 modelId = model,
                 modelLabel = label,
+                reasoningEffort = listed?.reasoningEffort.orEmpty(),
             )
         }
         EventTrail.add("open session ${sessionId.take(8)}")
@@ -1209,9 +1252,13 @@ class BridgeRepository(context: Context) {
     // ------------------------------------------------------------ session files
 
     /** 会话工作目录里的文件列表；打开会话时拉一次，静默失败（不打扰用户）。 */
+    private var sessionFilesGeneration = 0L
     fun loadSessionFiles(sessionId: String? = _state.value.sessionId, quiet: Boolean = false) {
         val sid = sessionId ?: return
         val token = _state.value.token ?: return
+        val base = api.base
+        val visit = sessionVisitGeneration
+        val generation = ++sessionFilesGeneration
         scope.launch {
             if (!quiet) _state.update { it.copy(filesLoading = true) }
             try {
@@ -1219,7 +1266,7 @@ class BridgeRepository(context: Context) {
                 val listedCwd = resp.optString("cwd").trim()
                 val list = Wire.parseSessionFiles(resp)
                 _state.update { current ->
-                    if (current.sessionId == sid) {
+                    if (current.sessionId == sid && current.token == token && api.base == base && sessionVisitGeneration == visit && sessionFilesGeneration == generation) {
                         current.copy(
                             sessionFiles = list,
                             filesLoading = false,
@@ -1227,11 +1274,11 @@ class BridgeRepository(context: Context) {
                             sessionCwd = if (listedCwd.isNotEmpty()) listedCwd else current.sessionCwd,
                         )
                     } else {
-                        current.copy(filesLoading = false)
+                        current
                     }
                 }
             } catch (error: Exception) {
-                if (!quiet) _state.update { it.copy(filesLoading = false) }
+                if (!quiet && _state.value.token == token && api.base == base && sessionVisitGeneration == visit && sessionFilesGeneration == generation) _state.update { it.copy(filesLoading = false) }
             }
         }
     }
@@ -1412,6 +1459,7 @@ class BridgeRepository(context: Context) {
         val token = flight.token
         val requestGeneration = flight.generation
         val eventGeneration = taskEventGeneration
+        val selectionAtRequest = modelSelectionGeneration
         val optimisticAtRequest = optimisticGeneration
         val historyAtRequest = _state.value.history
         fun stillCurrent(): Boolean = _state.value.sessionId == sid && _state.value.token == token &&
@@ -1425,7 +1473,7 @@ class BridgeRepository(context: Context) {
             // JSON 解析放到后台：大会话（几百条、每条带着几十 KB 的思考）在手机上
             // 不是零成本，放在主线程解析就是「点进去顿一下」的来源。
             val parsed = withContext(Dispatchers.Default) { Wire.parseHistory(json, sid) }
-            val selection = Wire.parseModelSelection(json)
+            val selection = Wire.parseModelSelection(json)?.takeIf { modelSelectionGeneration == selectionAtRequest && _state.value.sessions.none { it.sessionId == sid && it.modelId.isNotBlank() } }
             // 事件流可能断（重连/切网）：这时界面靠 10 秒一次的历史轮询更新。
             // 只要历史里「最后一条用户消息之后」已有模型产物，就说明上游早就响应了，
             // 不能因为没收到实时帧而一直说「上游还没有开始响应」。
@@ -1576,12 +1624,12 @@ class BridgeRepository(context: Context) {
                         historyLoading = false,
                         // 不重播打字机；完整正文一次性渲染，避免历史/键盘重组闪烁。
                         revealText = null,
-                        modelProvider = selection?.first ?: current.modelProvider,
-                        modelId = selection?.second ?: current.modelId,
+                        modelProvider = if (modelSelectionGeneration == selectionAtRequest) selection?.first ?: current.modelProvider else current.modelProvider,
+                        modelId = if (modelSelectionGeneration == selectionAtRequest) selection?.second ?: current.modelId else current.modelId,
                         // 0.4.8：换了模型时标签要跟上——旧值会让胶囊显示成「cpa/muse-spark-1.3」
                         // 这种「新 provider + 旧模型名」的混搭（实测：别的设备切完模型后）。
                         modelLabel = when {
-                            selection == null -> current.modelLabel
+                            selection == null || modelSelectionGeneration != selectionAtRequest -> current.modelLabel
                             current.modelId != selection.second -> selection.second
                             current.modelLabel.isBlank() -> selection.second
                             else -> current.modelLabel
@@ -1849,6 +1897,7 @@ class BridgeRepository(context: Context) {
     fun refreshNow() {
         scope.launch {
             try {
+                loadModels(quiet = true)
                 refreshMeta(quiet = false)
                 _state.value.sessionId?.let { sid -> fetchHistory(sid, quiet = true) }
                 loadSessions()
@@ -1861,21 +1910,35 @@ class BridgeRepository(context: Context) {
         val s = _state.value
         val sid = s.sessionId ?: return
         val token = s.token ?: return
+        val base = api.base
+        val visit = sessionVisitGeneration
+        val selectionAtRequest = modelSelectionGeneration
         scope.launch {
             try {
-                val applied = effort ?: s.reasoningEffort.ifBlank { null }
+                val applied = effort ?: s.reasoningEffort.takeIf { s.modelProvider == provider && s.modelId == model && it.isNotBlank() }
                 api.selectModel(token, sid, provider, model, applied)
+                if (_state.value.token != token || api.base != base || _state.value.sessionId != sid || sessionVisitGeneration != visit) return@launch
+                if (modelSelectionGeneration != selectionAtRequest) {
+                    loadSessions(invalidate = true)
+                    return@launch
+                }
+                modelSelectionGeneration++
                 _state.update {
+                    fun patch(list: List<SessionSummary>) = list.map { row ->
+                        if (row.sessionId == sid) row.copy(modelProvider = provider, modelId = model, reasoningEffort = applied.orEmpty()) else row
+                    }
                     it.copy(
+                        sessions = patch(it.sessions), searchBase = patch(it.searchBase),
                         modelLabel = label ?: model,
                         modelProvider = provider,
                         modelId = model,
                         reasoningEffort = applied ?: "",
                     )
                 }
+                loadSessions(invalidate = true)
                 if (effort != null) toast("思考强度：${effortLabel(effort)}") else toast("已切换到 ${label ?: model}")
             } catch (error: BridgeException) {
-                handleApiError(error, "切换模型失败")
+                if (_state.value.token == token && api.base == base && sessionVisitGeneration == visit) handleApiError(error, "切换模型失败")
             } catch (error: Exception) {
                 fail("model", "切换模型失败：${error.message ?: "网络错误"}")
             }
@@ -1888,39 +1951,105 @@ class BridgeRepository(context: Context) {
     // ack* = 服务器最近确认过的文档版本，用作三方合并的 base；乐观更新永远不动它。
     private var modelSaveBusy = false
     private var modelSavePending: List<ModelItem>? = null
+    private var modelSavePendingBase: ModelDoc? = null
     private val modelSaveCallbacks = mutableListOf<(Boolean) -> Unit>()
     private var modelAckItems: List<ModelItem>? = null
     private var modelAckRevision: Long = 0L
     private var modelAckOverlay: Long = 0L
 
-    fun loadModels() {
+    private class ModelRead(val token: String, val base: String, val generation: Long) {
+        var pending = false
+        var quiet = true
+    }
+    private var modelRead: ModelRead? = null
+    private var modelBindingGeneration = 0L
+    private var modelMutationGeneration = 0L
+    private var modelReloadAfterSave = false
+    private var modelSaveJob: Job? = null
+    private var modelAckToken: String? = null
+
+    private fun resetModelSync() {
+        modelBindingGeneration++
+        modelRead = null
+        modelSaveJob?.cancel()
+        modelSaveJob = null
+        modelSavePending = null
+        modelSavePendingBase = null
+        modelSaveCallbacks.toList().also { modelSaveCallbacks.clear() }.forEach { it(false) }
+        modelSaveBusy = false
+        modelReloadAfterSave = false
+        modelAckToken = null
+        modelAckItems = null
+        modelAckRevision = 0L
+        modelAckOverlay = 0L
+    }
+
+    /** A cached catalog is display-only. Every foreground/picker/reconnect and
+     * desktop invalidation fetches the authoritative document. A burst arriving
+     * during a read schedules exactly one trailing read, never parallel GETs. */
+    fun loadModels(quiet: Boolean = false) {
         val token = _state.value.token ?: return
+        val base = api.base
+        if (modelSaveBusy || modelSavePending != null) {
+            modelReloadAfterSave = true
+            return
+        }
+        val active = modelRead
+        if (active != null && active.token == token && active.base == base &&
+            active.generation == modelBindingGeneration) {
+            active.pending = true
+            active.quiet = active.quiet && quiet
+            return
+        }
+        val read = ModelRead(token, base, modelBindingGeneration)
+        modelRead = read
+        fun current() = modelRead === read && read.generation == modelBindingGeneration &&
+            _state.value.token == token && api.base == base
         scope.launch {
-            _state.update { it.copy(modelsLoading = true) }
+            var nextQuiet = quiet
             try {
-                val json = api.models(token)
-                val raw = json.optJSONObject("doc")
-                val doc = raw?.let { Wire.parseModelDoc(it) }
-                // 保存队列在跑时跳过：迟到半步的服务器状态不能盖掉乐观修改，
-                // 也不能把三方合并的基准（ack）推前于用户编辑所基于的版本。
-                if (modelSaveBusy || modelSavePending != null) {
+                do {
+                    read.pending = false
+                    read.quiet = true
+                    if (!nextQuiet || _state.value.doc == null) _state.update { it.copy(modelsLoading = true) }
+                    val mutation = modelMutationGeneration
+                    try {
+                        val json = api.models(token)
+                        if (!current()) return@launch
+                        if (mutation != modelMutationGeneration || modelSaveBusy || modelSavePending != null) {
+                            if (modelSaveBusy || modelSavePending != null) modelReloadAfterSave = true
+                            else read.pending = true
+                        } else {
+                            val raw = json.optJSONObject("doc")
+                                ?: throw BridgeException("E_PROTOCOL", "Model catalog missing from desktop response")
+                            if (raw.optJSONArray("items") == null)
+                                throw BridgeException("E_PROTOCOL", "Invalid model catalog from desktop")
+                            val doc = Wire.parseModelDoc(raw)
+                            modelAckItems = doc.items
+                            modelAckRevision = doc.revision
+                            modelAckOverlay = doc.overlayRevision
+                            modelAckToken = token
+                            _state.update { st ->
+                                val label = doc.items.firstOrNull { it.provider == st.modelProvider && it.modelId == st.modelId }?.name
+                                st.copy(doc = doc, modelLabel = label ?: st.modelLabel, modelsLoading = false)
+                            }
+                            // The token check is also performed inside the atomic store edit.
+                            runCatching { store.saveModels(token, raw.toString()) }
+                        }
+                    } catch (error: BridgeException) {
+                        if (!current()) return@launch
+                        if (!nextQuiet || error.code == "E_UNAUTHORIZED") handleApiError(error, "Model refresh failed")
+                    } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        if (current() && !nextQuiet) fail("model", "Model refresh failed: ${error.message.orEmpty()}")
+                    }
+                    nextQuiet = read.quiet
+                } while (current() && read.pending && !modelSaveBusy && modelSavePending == null)
+            } finally {
+                if (modelRead === read) {
+                    modelRead = null
                     _state.update { it.copy(modelsLoading = false) }
-                    return@launch
                 }
-                if (doc != null) {
-                    modelAckItems = doc.items
-                    modelAckRevision = doc.revision
-                    modelAckOverlay = doc.overlayRevision
-                }
-                _state.update { it.copy(doc = doc, modelsLoading = false) }
-                // 缓存下来：下次冷启动不用再跑一趟隧道，也不会显示"未读取"
-                if (raw != null) runCatching { store.saveModels(raw.toString()) }
-            } catch (error: BridgeException) {
-                _state.update { it.copy(modelsLoading = false) }
-                handleApiError(error, "读取模型失败")
-            } catch (error: Exception) {
-                _state.update { it.copy(modelsLoading = false) }
-                fail("model", "读取模型失败：${error.message ?: "网络错误"}")
             }
         }
     }
@@ -2019,12 +2148,17 @@ class BridgeRepository(context: Context) {
     }
 
     /** 审批（K2-A 只读）：桥接端为权威；本机只展示，不提供任何裁决入口。 */
+    private var approvalsGeneration = 0L
     fun loadApprovals(quiet: Boolean = true) {
         val token = _state.value.token ?: return
+        val base = api.base
+        val generation = ++approvalsGeneration
+        fun current() = _state.value.token == token && api.base == base && approvalsGeneration == generation
         scope.launch {
             try {
                 val doc = api.approvals(token)
                 val (pending, recent) = Wire.parseApprovals(doc)
+                if (!current()) return@launch
                 _state.update {
                     it.copy(
                         approvals = pending,
@@ -2034,31 +2168,40 @@ class BridgeRepository(context: Context) {
                     )
                 }
             } catch (error: BridgeException) {
+                if (!current()) return@launch
                 _state.update { it.copy(approvalsLoaded = true, approvalsComplete = false) }
                 if (!quiet) handleApiError(error, "读取审批失败")
             } catch (error: Exception) {
+                if (!current()) return@launch
                 _state.update { it.copy(approvalsLoaded = true, approvalsComplete = false) }
                 if (!quiet) fail("api", "读取审批失败：${error.message ?: "网络错误"}")
             }
         }
     }
 
-    private var lastApprovalsReload = 0L
+    private var approvalsReloadJob: Job? = null
     private fun scheduleApprovalsReload() {
-        val now = System.currentTimeMillis()
-        if (now - lastApprovalsReload < 800) return
-        lastApprovalsReload = now
-        loadApprovals(quiet = true)
+        approvalsGeneration++ // invalidate any snapshot started before this event
+        approvalsReloadJob?.cancel()
+        approvalsReloadJob = scope.launch {
+            delay(300)
+            loadApprovals(quiet = true)
+        }
     }
 
     // ------------------------------------------------------------ 模型提问（可作答）
 
     /** 读一次权威清单（桥接内存态）；帧到达/重连/作答后都会来这兜底。 */
+    private var questionsGeneration = 0L
     fun loadQuestions(quiet: Boolean = true) {
         val token = _state.value.token ?: return
+        val base = api.base
+        val generation = ++questionsGeneration
+        fun current() = _state.value.token == token && api.base == base && questionsGeneration == generation
         scope.launch {
             try {
                 val doc = api.questions(token)
+                if (!current()) return@launch
                 if (doc.optBoolean("ok", false)) {
                     val list = Wire.parseQuestions(doc)
                     _state.update { it.copy(questions = list) }
@@ -2071,12 +2214,14 @@ class BridgeRepository(context: Context) {
         }
     }
 
-    private var lastQuestionsReload = 0L
+    private var questionsReloadJob: Job? = null
     private fun scheduleQuestionsReload() {
-        val now = System.currentTimeMillis()
-        if (now - lastQuestionsReload < 800) return
-        lastQuestionsReload = now
-        loadQuestions(quiet = true)
+        questionsGeneration++ // invalidate any snapshot started before this event
+        questionsReloadJob?.cancel()
+        questionsReloadJob = scope.launch {
+            delay(300)
+            loadQuestions(quiet = true)
+        }
     }
 
     /** 回答一条模型提问（手机端作答；与电脑端同时可见，先答的生效）。 */
@@ -2199,6 +2344,7 @@ class BridgeRepository(context: Context) {
                 // phone in popups; the list refresh plus the header pill carry the
                 // same information without stealing the screen.
                 if (_state.value.view == View.SESSIONS) loadSessions()
+                if (frame.optString("title") == "模型配置已更新") loadModels(quiet = true)
                 // A turn that ends in an error has no assistant/message to reload
                 // on; without this the failure text only shows up after re-entering
                 // the conversation.
@@ -2255,6 +2401,34 @@ class BridgeRepository(context: Context) {
         val sid = frame.optString("sessionId")
         val nowAt = replayArrivalAt.takeIf { it > 0L } ?: System.currentTimeMillis()
         val evType = frame.optString("type")
+        if (evType == "models/changed") {
+            loadModels(quiet = true)
+            return
+        }
+        if (evType == "model/selection") {
+            scheduleSessionsReload()
+            val selection = frame.optJSONObject("data")
+            val provider = selection?.optString("provider").orEmpty()
+            val model = selection?.optString("model").orEmpty()
+            if (sid.isNotBlank() && provider.isNotBlank() && model.isNotBlank()) {
+                val effort = selection?.optString("reasoningEffort").orEmpty()
+                modelSelectionGeneration++
+                _state.update { st ->
+                    fun patch(list: List<SessionSummary>) = list.map {
+                        if (it.sessionId == sid) it.copy(modelProvider = provider, modelId = model, reasoningEffort = effort) else it
+                    }
+                    val updated = st.copy(sessions = patch(st.sessions), searchBase = patch(st.searchBase))
+                    if (sid != st.sessionId) updated else {
+                        val label = st.doc?.items?.firstOrNull { it.provider == provider && it.modelId == model }?.name ?: model
+                        updated.copy(modelProvider = provider, modelId = model, modelLabel = label, reasoningEffort = effort)
+                    }
+                }
+                if (s.doc?.items?.none { it.provider == provider && it.modelId == model } != false)
+                    loadModels(quiet = true)
+            }
+            if (sid == s.sessionId) scheduleHistoryReload()
+            return
+        }
         // A replayed old progress frame is not proof of a live turn. During an
         // initial history request retain the latest meaningful waiting/progress
         // until history confirms running, instead of silently losing its seq.
@@ -2304,6 +2478,12 @@ class BridgeRepository(context: Context) {
                 }
             }
             scheduleQuestionsReload()
+            return
+        }
+        if (evType == "session/changed" || evType == "session/title") {
+            scheduleSessionsReload()
+            val affected = sid.ifBlank { frame.optJSONObject("data")?.optString("sessionId").orEmpty() }
+            if (affected.isNotBlank() && affected == s.sessionId) scheduleHistoryReload()
             return
         }
         if (sid.isNotEmpty() && sid != s.sessionId) {
@@ -2522,7 +2702,7 @@ class BridgeRepository(context: Context) {
         if (sessionsReloadJob?.isActive == true) return
         sessionsReloadJob = scope.launch {
             delay(800)
-            loadSessions()
+            loadSessions(invalidate = true)
         }
     }
 
@@ -2667,6 +2847,7 @@ class BridgeRepository(context: Context) {
 
     /** The token no longer works anywhere: forget the binding, go pair again. */
     private fun handleUnauthorized() {
+        resetModelSync()
         stream.stop()
         failStreak = 0
         scope.launch {
@@ -2753,36 +2934,44 @@ class BridgeRepository(context: Context) {
         }
         // ack 未就绪（只有缓存 doc、还没从电脑端读过）时拒绝保存：
         // 没有 ack 就没有安全的 base，硬发会退化成「无改动」的静默空操作。
-        if (modelAckItems == null) {
+        if (modelAckItems == null || modelAckToken != token) {
             toast("模型列表还在从电脑端读取，请稍后再试")
             loadModels()
             onSaved(false)
             return
         }
+        modelMutationGeneration++
+        // Capture the actual list against which the edit was made. A prior PUT
+        // can merge new desktop items before this queued PUT is dispatched.
+        if (modelSavePending == null) modelSavePendingBase = _state.value.doc
         _state.update { it.copy(doc = it.doc?.copy(items = items), modelsSaving = true) }
         modelSavePending = items
         modelSaveCallbacks += onSaved
         if (modelSaveBusy) return
-        scope.launch {
-            modelSaveBusy = true
+        val binding = modelBindingGeneration
+        modelSaveBusy = true
+        modelSaveJob = scope.launch {
             var savedAny = false
             try {
                 while (true) {
                     val next = modelSavePending ?: break
+                    val editBase = modelSavePendingBase
                     modelSavePending = null
+                    modelSavePendingBase = null
                     val callbacks = modelSaveCallbacks.toList()
                     modelSaveCallbacks.clear()
                     try {
-                        val baseItems = modelAckItems
+                        val baseItems = editBase?.items ?: modelAckItems
                         val body = JSONObject()
-                            .put("baseRevision", modelAckRevision)
-                            .put("overlayRevision", modelAckOverlay)
+                            .put("baseRevision", editBase?.revision ?: modelAckRevision)
+                            .put("overlayRevision", editBase?.overlayRevision ?: modelAckOverlay)
                             // base = 服务器最近确认过的原样文档（ack，上面已保证非空）。
                             // 桥接用它做三方合并：即使中途电脑端改过配置，手机这次编辑
                             // 也能安全并入、桌面侧新增不丢。
                             .put("base", Wire.modelItemsJson(baseItems ?: emptyList()))
                             .put("items", Wire.modelItemsJson(next))
                         val result = api.putModels(token, body)
+                        if (binding != modelBindingGeneration || _state.value.token != token) return@launch
                         val fresh = result.optJSONObject("doc")?.let { Wire.parseModelDoc(it) }
                         if (fresh != null) {
                             modelAckItems = fresh.items
@@ -2797,7 +2986,9 @@ class BridgeRepository(context: Context) {
                         savedAny = true
                         callbacks.forEach { it(true) }
                     } catch (error: BridgeException) {
+                        if (binding != modelBindingGeneration || _state.value.token != token) return@launch
                         modelSavePending = null
+                        modelSavePendingBase = null
                         val queued = modelSaveCallbacks.toList()
                         modelSaveCallbacks.clear()
                         queued.forEach { it(false) }
@@ -2819,7 +3010,10 @@ class BridgeRepository(context: Context) {
                         }
                         break
                     } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        if (binding != modelBindingGeneration || _state.value.token != token) return@launch
                         modelSavePending = null
+                        modelSavePendingBase = null
                         val queued = modelSaveCallbacks.toList()
                         modelSaveCallbacks.clear()
                         queued.forEach { it(false) }
@@ -2835,12 +3029,18 @@ class BridgeRepository(context: Context) {
                     // 让上下文窗口/思考档位自己出现在列表里，不需要用户再点任何东西。
                     scope.launch {
                         delay(9000)
-                        loadModels()
+                        if (binding == modelBindingGeneration && _state.value.token == token) loadModels(quiet = true)
                     }
                 }
             } finally {
-                modelSaveBusy = false
-                _state.update { it.copy(modelsSaving = false) }
+                if (binding == modelBindingGeneration) {
+                    modelSaveBusy = false
+                    _state.update { it.copy(modelsSaving = false) }
+                    if (modelReloadAfterSave || savedAny) {
+                        modelReloadAfterSave = false
+                        loadModels(quiet = true)
+                    }
+                }
             }
         }
     }

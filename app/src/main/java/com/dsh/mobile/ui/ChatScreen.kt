@@ -265,7 +265,7 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
 
     // 打开「会话设置」时若模型文档还没拉过，补一次——面板里的「模型」行不再停在"未选择"。
     LaunchedEffect(showSettings) {
-        if (showSettings && state.doc == null) repo.loadModels()
+        if (showSettings) repo.loadModels(quiet = true)
     }
 
     // 公式预渲染：历史一到位就把消息里的公式排进后台渲染队列（幂等）——
@@ -573,7 +573,7 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
                 onRetry = { repo.retryLastPrompt() },
                 onSwitchModel = {
                     showModels = true
-                    if (state.doc == null) repo.loadModels()
+                    repo.loadModels(quiet = true)
                 },
                 onOpenRead = { doc -> readDoc = doc },
                 onPreview = {
@@ -652,7 +652,7 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
                 onFillConsumed = { quickFill = null },
                 onOpenModels = {
                     showModels = true
-                    if (state.doc == null) repo.loadModels()
+                    repo.loadModels(quiet = true)
                 },
                 onOpenUsage = { showUsage = true },
                 attachments = attachments,
@@ -754,7 +754,7 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
                 SheetAction("切换模型", caption = "这个会话换一个模型继续") {
                     showActions = false
                     showModels = true
-                    if (state.doc == null) repo.loadModels()
+                    repo.loadModels(quiet = true)
                 }
                 SheetAction("重命名", caption = null) {
                     showActions = false
@@ -876,7 +876,7 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
             onOpenModels = {
                 showSettings = false
                 showModels = true
-                if (state.doc == null) repo.loadModels()
+                repo.loadModels(quiet = true)
             },
             onReconnect = { repo.ensureConnected() },
             onRenameHost = { showHostRename = true },
