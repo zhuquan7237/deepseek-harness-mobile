@@ -33,4 +33,17 @@ class SessionPresentationTest {
         assertEquals(listOf(unread), filterSessions(sessions, "unread"))
         assertEquals(sessions, filterSessions(sessions, "all"))
     }
+
+    @org.junit.Test fun workspaceFilteringPreservesDistinctRoots() {
+        val items = listOf(
+            com.dsh.mobile.data.SessionSummary("a", "a", 1, false, "D:/One/Repo"),
+            com.dsh.mobile.data.SessionSummary("b", "b", 1, false, "d:\\one\\repo\\"),
+            com.dsh.mobile.data.SessionSummary("c", "c", 1, false, "E:/Two/Repo"),
+            com.dsh.mobile.data.SessionSummary("d", "d", 1, false, "/mnt/Repo"),
+            com.dsh.mobile.data.SessionSummary("e", "e", 1, false, "/mnt/repo"),
+        )
+        org.junit.Assert.assertEquals(listOf("a", "b"), com.dsh.mobile.ui.filterWorkspace(items, com.dsh.mobile.ui.workspaceKey("D:/One/Repo")).map { it.sessionId })
+        org.junit.Assert.assertEquals(listOf("d"), com.dsh.mobile.ui.filterWorkspace(items, "/mnt/Repo").map { it.sessionId })
+        org.junit.Assert.assertEquals(items, com.dsh.mobile.ui.filterWorkspace(items, null))
+    }
 }

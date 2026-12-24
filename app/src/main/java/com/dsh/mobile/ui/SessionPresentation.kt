@@ -38,3 +38,15 @@ internal fun filterSessions(sessions: List<SessionSummary>, filter: String): Lis
         "unread" -> sessions.filter { it.completed && !it.running }
         else -> sessions
     }
+
+/** Same machine path, without conflating identically named workspaces. */
+internal fun workspaceKey(path: String): String {
+    val normalized = path.trim().replace('\\', '/').trimEnd('/')
+    return if (Regex("^[A-Za-z]:").containsMatchIn(normalized) || normalized.startsWith("//"))
+        normalized.lowercase(java.util.Locale.ROOT)
+    else normalized
+}
+internal fun workspaceLabel(path: String): String =
+    path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { path }
+internal fun filterWorkspace(sessions: List<SessionSummary>, workspace: String?): List<SessionSummary> =
+    if (workspace == null) sessions else sessions.filter { workspaceKey(it.cwd) == workspace }

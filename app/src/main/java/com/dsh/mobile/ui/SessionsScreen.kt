@@ -50,6 +50,10 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -88,6 +92,7 @@ import com.dsh.mobile.data.SessionSummary
 import com.dsh.mobile.data.Wire
 import com.dsh.mobile.R
 import com.dsh.mobile.ui.theme.LocalDsh
+import com.dsh.mobile.ui.theme.DshShape
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -108,9 +113,16 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
     var connHelp by remember { mutableStateOf(false) }
     var filter by rememberSaveable(state.base) { mutableStateOf("all") }
     val searching = state.search.isNotBlank()
-    val (testSessions, normalSessions) = remember(state.sessions, searching) {
-        if (searching) emptyList<SessionSummary>() to state.sessions
-        else state.sessions.partition { TEST_SESSION_RE.containsMatchIn(it.title) }
+    var workspace by rememberSaveable(state.base) { mutableStateOf<String?>(null) }
+    var workspaceMenu by remember { mutableStateOf(false) }
+    val workspaces = remember(state.sessions, state.searchBase) {
+        (state.searchBase + state.sessions).map { it.cwd }.filter { it.isNotBlank() }
+            .distinctBy(::workspaceKey).sortedBy { workspaceLabel(it).lowercase() }
+    }
+    val scopedSessions = remember(state.sessions, workspace) { filterWorkspace(state.sessions, workspace) }
+    val (testSessions, normalSessions) = remember(scopedSessions, searching) {
+        if (searching) emptyList<SessionSummary>() to scopedSessions
+        else scopedSessions.partition { TEST_SESSION_RE.containsMatchIn(it.title) }
     }
 
     // 一进列表就拉一次：从会话页返回时列表常常是旧的（真机反馈"跑着的任务不在列表里/没标识"）
@@ -125,20 +137,21 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(palette.sidebarBg)) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .heightIn(min = 60.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("会话", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
+                Text("DeepSeek Harness", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("工作区 · 会话", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                 Row(
-                    Modifier.widthIn(max = 160.dp).fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                        .background(palette.surface)
+                    Modifier.widthIn(max = 160.dp).fillMaxWidth().heightIn(min = 48.dp).clip(DshShape.control)
                         .semantics { contentDescription = if (state.conn == Conn.OFFLINE) "未连接，点此处理连接问题" else "电脑连接状态" }
                         .clickable(enabled = state.conn == Conn.OFFLINE) { connHelp = true }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -166,13 +179,56 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
             UpdateBanner(info = info, onOpen = { showUpdate = true }, onDismiss = { repo.dismissUpdate() })
         }
 
+        PrimaryCta(
+            icon = Icons.Outlined.Edit, text = "新建", label = "新建会话",
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            onClick = { repo.createSession() },
+        )
+        Hairline(Modifier.padding(top = 6.dp))
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clip(DshShape.control).background(palette.surface)
+                    .border(1.dp, palette.divider, DshShape.control)
+                    .clickable { workspaceMenu = true }.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Outlined.FolderOpen, null, tint = palette.textSecondary, modifier = Modifier.size(20.dp))
+                Text(
+                    workspace?.let { key -> workspaces.firstOrNull { workspaceKey(it) == key }?.let(::workspaceLabel) }
+                        ?: "全部工作区",
+                    style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary,
+                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Icon(Icons.Outlined.KeyboardArrowDown, "选择工作区", tint = palette.textSecondary)
+            }
+            DropdownMenu(
+                expanded = workspaceMenu, onDismissRequest = { workspaceMenu = false },
+                modifier = Modifier.widthIn(max = 320.dp),
+            ) {
+                DropdownMenuItem(text = { Text("全部工作区") }, onClick = { workspace = null; workspaceMenu = false })
+                workspaces.forEach { path ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(workspaceLabel(path), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(path, style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        },
+                        onClick = { workspace = workspaceKey(path); workspaceMenu = false },
+                    )
+                }
+            }
+        }
         SearchPill(
             active = searchActive || searching,
             value = state.search,
             onChange = { repo.setSearch(it) },
             onActivate = { searchActive = true },
             onClose = { searchActive = false; repo.setSearch("") },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         )
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 4.dp),
@@ -182,7 +238,7 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
                 val count = filterSessions(normalSessions, key).size
                 val chosen = filter == key
                 Box(
-                    Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                    Modifier.heightIn(min = 48.dp).clip(DshShape.control)
                         .background(if (chosen) palette.selectedBg else Color.Transparent)
                         .semantics { selected = chosen }
                         .clickable(role = Role.Tab) { filter = key }
@@ -208,7 +264,7 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
             )
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().imePadding().navigationBarsPadding()) {
             PullToRefreshBox(
                 isRefreshing = state.sessionsLoading,
                 onRefresh = { repo.loadSessions() },
@@ -260,7 +316,7 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
                     LazyColumn(
                         Modifier.fillMaxSize(),
                         state = listState,
-                        contentPadding = PaddingValues(bottom = 116.dp),
+                        contentPadding = PaddingValues(bottom = 20.dp),
                     ) {
                         if (!searching && filter == "all") {
                             item(key = "greeting") { GreetingCard(state.copy(sessions = normalSessions)) { id -> repo.openSession(id) } }
@@ -340,38 +396,7 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
                 }
             }
 
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(96.dp)
-                    .background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(Color.Transparent, palette.bg)
-                        )
-                    )
-            )
-            Row(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Spacer(Modifier.weight(1f))
-                val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-                PrimaryCta(
-                    icon = Icons.Outlined.Edit,
-                    text = "新建",
-                    label = "新建会话",
-                    onClick = {
-                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                        repo.createSession()
-                    },
-                )
-            }
+
         }
     }
 
@@ -431,51 +456,23 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
 @Composable
 private fun GreetingCard(state: AppState, onContinue: (String) -> Unit) {
     val palette = LocalDsh.current
-    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-    val hello = when {
-        hour < 6 -> "夜深了"
-        hour < 12 -> "早上好呀"
-        hour < 18 -> "下午好呀"
-        else -> "晚上好呀"
-    }
     val last = remember(state.sessions) { state.sessions.maxByOrNull { it.updatedAt } }
     if (last == null) return
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(palette.surface)
-            .border(1.dp, palette.divider, RoundedCornerShape(20.dp))
-            .clickable { onContinue(last.sessionId) }
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(DshShape.card).background(palette.surface)
+            .border(1.dp, palette.divider, DshShape.card).clickable { onContinue(last.sessionId) }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Image(
-                painter = painterResource(R.drawable.whale_face_happy),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(44.dp),
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(hello, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                Text("继续你的工作", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-            }
-            Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = "继续会话", tint = palette.accent, modifier = Modifier.size(20.dp))
-        }
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.selectedBg).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Text("上次会话", style = MaterialTheme.typography.labelSmall, color = palette.selectedFg)
+        Icon(Icons.Outlined.ChatBubbleOutline, null, tint = palette.accent, modifier = Modifier.size(20.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("继续你的工作", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
             Text(displayTitle(last.title), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                when { !state.connected -> "离线缓存 · 连接后同步"; last.running -> "任务进行中 · 查看进度"; last.completed -> "有新回复 · 点击查看"; else -> "点击继续对话" },
-                style = MaterialTheme.typography.bodySmall, color = palette.textSecondary,
-            )
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        Icon(Icons.AutoMirrored.Outlined.ArrowForward, "继续会话", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -553,8 +550,8 @@ private fun SearchPill(
     Row(
         modifier
             .heightIn(min = 50.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, palette.divider, RoundedCornerShape(14.dp))
+            .clip(DshShape.card)
+            .border(1.dp, palette.divider, DshShape.card)
             .background(palette.surface)
             .clickable(enabled = !active, onClick = onActivate)
             .padding(horizontal = 16.dp),
@@ -655,18 +652,17 @@ private fun SessionRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(palette.surface)
-            .border(1.dp, palette.divider.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 2.dp)
+            .clip(DshShape.control)
+            .background(if (session.running) palette.selectedBg else palette.sidebarBg)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(14.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
-            Modifier.size(36.dp).clip(RoundedCornerShape(11.dp))
-                .background(if (session.running || session.completed) palette.selectedBg else palette.bg),
+            Modifier.size(28.dp).clip(DshShape.control)
+                .background(if (session.running || session.completed) palette.selectedBg else palette.sidebarBg),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -676,7 +672,7 @@ private fun SessionRow(
                 modifier = Modifier.size(19.dp),
             )
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             // 标题行：右边跟一个时间，120 条会话不再长得一模一样
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (session.completed) {
@@ -691,7 +687,7 @@ private fun SessionRow(
                 }
                 Text(
                     displayTitle(session.title),
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
                     color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
