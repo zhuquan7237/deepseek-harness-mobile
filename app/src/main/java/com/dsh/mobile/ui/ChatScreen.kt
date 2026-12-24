@@ -174,6 +174,7 @@ import com.dsh.mobile.data.Wire
 import com.dsh.mobile.data.PendingQuestion
 import com.dsh.mobile.data.QuestionItem
 import com.dsh.mobile.ui.theme.LocalDsh
+import com.dsh.mobile.ui.theme.DshShape
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -541,8 +542,9 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
             // 模型只留输入区那一个入口（顶栏不再重复显示模型）。
             ContextPill(
                 bare = true,
-                title = deviceTitle(state),
-                meta = connMetaText(state),
+                title = state.sessions.firstOrNull { it.sessionId == state.sessionId }?.title?.takeIf { it.isNotBlank() }
+                    ?.let { displayTitle(it) } ?: deviceTitle(state),
+                meta = deviceTitle(state) + " · " + connMetaText(state),
                 metaDot = true,
                 metaConn = if (state.syncing && state.conn == Conn.ONLINE) Conn.CONNECTING else state.conn,
                 metaChevron = false,
@@ -554,9 +556,10 @@ private fun ChatBody(state: AppState, repo: BridgeRepository, onBack: () -> Unit
             // 复用 createSession()：先打开新会话（不等网络），默认模型后台套上。
             // 评审 §6（2026-09-27）：裸 ＋ 与输入框的「添加附件」混淆——换成与列表页「新建」同款
             // Edit 图标，功能一眼可辨（附件入口保持在输入区上下文里）。
-            CircleButton(Icons.Outlined.Edit, "新建对话", container = false, size = 48.dp, iconSize = 22.dp) { repo.createSession() }
-            CircleButton(Icons.Outlined.MoreVert, "更多", container = false, size = 48.dp, iconSize = 22.dp) { showActions = true }
+            CircleButton(Icons.Outlined.Edit, "新建对话", container = true, size = 48.dp, iconSize = 22.dp) { repo.createSession() }
+            CircleButton(Icons.Outlined.MoreVert, "更多", container = true, size = 48.dp, iconSize = 22.dp) { showActions = true }
         }
+        Hairline()
         // 0.4.6：把「链接去向」注入给消息渲染层——Markdown 链接、交付物卡片都读它。
         CompositionLocalProvider(LocalDshLinkHandler provides linkHandler, LocalPreviewSession provides previewSession) {
             MessageList(
