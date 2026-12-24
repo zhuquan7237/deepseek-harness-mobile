@@ -2679,15 +2679,9 @@ private fun Composer(
             Modifier
                 .fillMaxWidth()
                 // 参考 ChatGPT 的输入卡：26dp 大圆角 + 极轻投影（shadow 要在 clip 之前，否则被裁掉）
-                .shadow(
-                    elevation = 6.dp,
-                    shape = RoundedCornerShape(26.dp),
-                    clip = false,
-                    ambientColor = Color.Black.copy(alpha = 0.05f),
-                    spotColor = Color.Black.copy(alpha = 0.08f),
-                )
-                .clip(RoundedCornerShape(26.dp))
+                .clip(DshShape.composer)
                 .background(palette.surface)
+                .border(1.dp, if (fieldFocused) palette.focusRing else palette.outline, DshShape.composer)
                 .animateContentSize(tween(180))
                 // 整卡任意处点一下就聚焦输入框（按钮/胶囊自己是可点的，会先消费掉）。
                 // 放在 padding 之前 = 连内边距区域也算触区，彻底没有"空气墙"。
@@ -2716,7 +2710,7 @@ private fun Composer(
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.primaryBtn,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(DshShape.control)
                             .clickable { onAddAttachment() }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
@@ -2725,7 +2719,7 @@ private fun Composer(
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.textSecondary,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(DshShape.control)
                             .clickable { missingAttach = 0 }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
@@ -2822,31 +2816,13 @@ private fun Composer(
                 },
             )
             // —— 第二层：工具行（照 ChatGPT 那套：输入区在上、工具行常显在下）——
-            Row(
-                Modifier.fillMaxWidth().padding(top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                if (attachments.isEmpty()) {
-                    CircleAction(
-                        background = Color.Transparent,
-                        icon = Icons.Outlined.Add,
-                        tint = palette.textPrimary,
-                        contentDescription = "添加图片或文件",
-                        enabled = !state.sending,
-                        size = 40.dp,
-                        iconSize = 22.dp,
-                    ) { onAddAttachment() }
-                }
-                // 模型：带提供商前缀（provider/模型），常显——先看得见在用什么模型
-                ComposerModelChip(state = state, onClick = onOpenModels)
-                Spacer(Modifier.weight(1f))
-                if (state.running && draft.isNotBlank() && attachments.isEmpty()) {
+            if (state.running && draft.isNotBlank() && attachments.isEmpty()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     // 「排队」：等它跑完接着做（次要）
                     Row(
                         Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(enabled = !state.sending) {
+                            .clip(DshShape.control)
+                            .clickable(enabled = state.connected && !state.sending) {
                                 val text = draft.trim()
                                 draft = ""
                                 composerExpanded = false
@@ -2873,8 +2849,8 @@ private fun Composer(
                     // 「插话」：一触直达，引导当前任务（主）
                     Row(
                         Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(enabled = !state.sending) {
+                            .clip(DshShape.control)
+                            .clickable(enabled = state.connected && !state.sending) {
                                 val text = draft.trim()
                                 draft = ""
                                 composerExpanded = false
@@ -2899,6 +2875,26 @@ private fun Composer(
                         Text("插话", style = MaterialTheme.typography.labelMedium, color = palette.primaryBtn)
                     }
                 }
+                }
+
+            Row(
+                Modifier.fillMaxWidth().padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (attachments.isEmpty()) {
+                    CircleAction(
+                        background = Color.Transparent,
+                        icon = Icons.Outlined.Add,
+                        tint = palette.textPrimary,
+                        contentDescription = "添加图片或文件",
+                        enabled = !state.sending,
+                        size = 40.dp,
+                        iconSize = 22.dp,
+                    ) { onAddAttachment() }
+                }
+                // 模型：带提供商前缀（provider/模型），常显——先看得见在用什么模型
+                ComposerModelChip(state = state, onClick = onOpenModels, modifier = Modifier.weight(1f))
                 // 展开/收起：把输入框拉起到约半个屏幕，只在写长文时出现（第三批评审 P4）
                 if (composerExpanded || draft.isNotBlank()) {
                     CircleAction(
@@ -2915,21 +2911,21 @@ private fun Composer(
                 if (!state.running) {
                     val ready = draft.isNotBlank() || attachments.isNotEmpty()
                     val sendBg by animateColorAsState(
-                        targetValue = if (ready) palette.accent else palette.surfaceHi,
+                        targetValue = if (ready && state.connected) palette.primaryBtn else palette.disabledBg,
                         animationSpec = tween(200),
                         label = "sendBg",
                     )
                     val sendTint by animateColorAsState(
-                        targetValue = if (ready) palette.onAccent else palette.textTertiary,
+                        targetValue = if (ready && state.connected) palette.onPrimaryBtn else palette.disabledFg,
                         animationSpec = tween(200),
                         label = "sendTint",
                     )
                     Box(
                         Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .size(48.dp)
+                            .clip(DshShape.card)
                             .background(sendBg)
-                            .clickable(enabled = ready && !state.sending) {
+                            .clickable(enabled = ready && state.connected && !state.sending) {
                                 val text = draft.trim()
                                 if (text.isNotEmpty() || attachments.isNotEmpty()) {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -3341,14 +3337,15 @@ private fun usageLine(label: String, value: String, accented: Boolean = false) {
  * 高度用 min 带住——系统大字 200% 不裁切。与顶栏共用同一状态与同一个模型菜单。
  */
 @Composable
-private fun ComposerModelChip(state: AppState, onClick: () -> Unit) {
+private fun ComposerModelChip(state: AppState, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LocalDsh.current
     // 不带框：加了描边反而和右边发送键那个圆圈挤在一起，纯文字 + 下拉箭头就够了
     Row(
-        Modifier
+        modifier
             .minimumInteractiveComponentSize()
             .heightIn(min = 26.dp)
-            .clip(RoundedCornerShape(999.dp))
+            .clip(DshShape.control)
+            .background(palette.surfaceHi)
             .clickable(onClick = onClick)
             .padding(start = 10.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -3361,7 +3358,7 @@ private fun ComposerModelChip(state: AppState, onClick: () -> Unit) {
             color = palette.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 250.dp),
+            modifier = Modifier.weight(1f, fill = false),
         )
         Icon(
             Icons.Outlined.KeyboardArrowDown,
