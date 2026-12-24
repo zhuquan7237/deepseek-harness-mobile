@@ -1,7 +1,7 @@
 # Desktop visual parity (v0.6.5)
 
 Reference: DSH Desktop 0.8.6, engine 0.3.0-rc.3, installed official
-\`dsh-client-ui-theme/src/styles/design-platform.css\` and \`base.css\`.
+`dsh-client-ui-theme/src/styles/design-platform.css` and `base.css`.
 This is the standard desktop appearance, not the optional maid-atelier skin.
 The inspected user's desktop has skins disabled. No third-party skin artwork is copied.
 

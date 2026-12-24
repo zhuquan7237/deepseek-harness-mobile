@@ -261,7 +261,7 @@ jobs:
               "subtitle": "DeepSeek Harness 手机端",
               "localizedDescription": "电脑端 Harness 的随身控制器：扫码配对、看会话、发提示词、切模型。",
               "iconURL": "https://m.zhuquan.xyz/mobile/icon-512.png",
-              "tintColor": "D9B879",
+              "tintColor": "4176E6",
               "category": "utilities",
               "version": ver,
               "versionDate": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
