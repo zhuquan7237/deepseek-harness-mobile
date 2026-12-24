@@ -1,6 +1,6 @@
-# DeepSeek Harness Mobile
+# PocketDSH（原 DeepSeek Harness Mobile）
 
-当前版本 **0.6.5**（推荐桌面端 **0.8.6**）。以标准 Desktop 的设计语言统一 Android 与 iOS：浅色/深色、中性色主操作、边框、工作区导航、会话、输入框和文件预览。保留 0.6.4 的配对及中继修复。
+当前版本 **0.6.8**，推荐桌面端 **0.8.6**。PocketDSH 采用全新鲸鱼娘图标，修复更新包下载后重复下载及更新弹窗布局；保留原有包名、签名、配对和会话。此前 Android / iOS 设计统一及网络选路优化继续保留。
 
 电脑端 [DeepSeek Harness](https://github.com/zhuquan7237/deepseek-harness-desktop) 的安卓随身控制器：手机扫码或输码配对后，就能看会话、发提示词、切模型，离开电脑也不掉线。
 

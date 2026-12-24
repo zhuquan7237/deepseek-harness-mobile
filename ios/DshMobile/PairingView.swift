@@ -78,7 +78,7 @@ struct PairingView: View {
 
     private var brand: some View {
         HStack(spacing: 10) {
-            Text("DSH")
+            Text("PocketDSH")
                 .font(.system(size: 13, weight: .semibold))
                 .tracking(1.4)
                 .foregroundStyle(Ink.accent)

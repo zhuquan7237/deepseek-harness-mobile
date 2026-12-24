@@ -67,7 +67,7 @@ struct SelfCheckView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 9) {
-                Text("DSH Mobile")
+                Text("PocketDSH")
                     .font(.system(size: 27, weight: .medium))
                     .tracking(0.6)
                     .foregroundStyle(Ink.textPrimary)

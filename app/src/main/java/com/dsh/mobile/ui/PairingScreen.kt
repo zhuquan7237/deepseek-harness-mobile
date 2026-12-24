@@ -215,7 +215,7 @@ fun PairingScreen(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "DeepSeek Harness",
+            "PocketDSH",
             fontSize = 24.sp,
             fontWeight = FontWeight.SemiBold,
             color = palette.textPrimary,

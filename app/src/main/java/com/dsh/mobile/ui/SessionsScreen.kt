@@ -148,7 +148,7 @@ fun SessionsScreen(state: AppState, repo: BridgeRepository, listState: LazyListS
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("DeepSeek Harness", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary,
+                Text("PocketDSH", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("工作区 · 会话", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                 Row(
