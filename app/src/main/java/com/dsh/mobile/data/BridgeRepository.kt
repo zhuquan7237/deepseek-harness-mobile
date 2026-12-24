@@ -5,6 +5,10 @@ import android.util.Log
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -89,7 +93,6 @@ class BridgeRepository(context: Context) {
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
-    private val probeApi = BridgeApi(probeClient)
     private val routeBook = RouteBook()
     private val routeLock = Mutex()
 
@@ -307,7 +310,7 @@ class BridgeRepository(context: Context) {
                 }
                 Conn.OFFLINE -> {
                     failStreak += 1
-                    if (failStreak >= RoutePlan.FAILOVER_STREAK) maybeFailover()
+                    maybeFailover()
                 }
                 else -> Unit
             }
@@ -659,11 +662,14 @@ class BridgeRepository(context: Context) {
     private fun shortName(base: String): String = hostOf(base) ?: base.take(48)
 
     /** 单次探测：GET meta，成功给毫秒、失败给 null。走独立客户端，绝不影响主连接。 */
-    private suspend fun probeOnce(base: String, token: String): Long? = try {
+    private suspend fun probeOnce(base: String, token: String, expectedDevice: String): Long? = try {
         val t0 = SystemClock.elapsedRealtime()
-        probeApi.base = base
-        probeApi.meta(token)
-        SystemClock.elapsedRealtime() - t0
+        val probeApi = BridgeApi(probeClient).apply { this.base = base }
+        val meta = probeApi.meta(token)
+        val actualDevice = Wire.parseDevice(meta.optJSONObject("device")).id
+        if (expectedDevice.isNotBlank() && actualDevice == expectedDevice) {
+            SystemClock.elapsedRealtime() - t0
+        } else null
     } catch (error: BridgeException) {
         // A candidate is not the active authenticated connection. Never revoke a
         // binding based on its answer (it may be a different or stale host).
@@ -673,6 +679,14 @@ class BridgeRepository(context: Context) {
     }
 
     /** 探测入口：节流 + 同一时间只挂一个任务；[settleMs] 用于「先让连接坐稳」。 */
+    // No shared mutable API base: candidates are read-only and independent.
+    private suspend fun probeRoutes(candidates: List<String>, token: String, device: String) =
+        coroutineScope {
+            candidates.map { candidate ->
+                async { candidate to probeOnce(candidate, token, device) }
+            }.awaitAll()
+        }
+
     private fun scheduleProbe(settleMs: Long) {
         if (_state.value.token == null) return
         probeJob?.cancel()
@@ -699,8 +713,10 @@ class BridgeRepository(context: Context) {
                 // 免得「刚好在前 90 秒里没有候选」把后续探测一并掐掉。
                 lastProbeAt = System.currentTimeMillis()
                 val healthy = HashMap<String, Long>()
-                for (cand in candidates) {
-                    val ms = probeOnce(cand, token)
+                val device = s.device?.id.orEmpty()
+                val observations = probeRoutes(candidates, token, device)
+                if (_state.value.token != token || _state.value.base != active || _state.value.device?.id != device) return@launch
+                for ((cand, ms) in observations) {
                     if (ms != null) {
                         healthy[cand] = ms
                         routeBook.record(
@@ -726,25 +742,44 @@ class BridgeRepository(context: Context) {
     }
 
     /** 故障切换：当前线连续失败后，快速探测备用线，换上第一条打通了的。 */
+    private var failoverJob: Job? = null
+
     private fun maybeFailover() {
-        if (System.currentTimeMillis() - lastSwitchAt < RoutePlan.MIN_SWITCH_GAP_MS) return
-        scope.launch {
+        if (failoverJob?.isActive == true) return
+        // Failure recovery need not wait for the normal upgrade cooldown.
+        if (System.currentTimeMillis() - lastSwitchAt < 5_000L) return
+        failoverJob = scope.launch {
             routeLock.withLock {
                 val s = _state.value
                 val token = s.token ?: return@withLock
                 val active = s.base
-                if (active.isBlank() || s.connected) return@withLock
+                val device = s.device?.id.orEmpty()
+                if (active.isBlank() || s.connected || device.isBlank()) return@withLock
                 val prefix = wifiPrefix()
-                for (cand in routeBook.candidatesFor(active, prefix)) {
-                    if (cand == active) continue
-                    val ms = probeOnce(cand, token)
-                    routeBook.record(
-                        cand, ms ?: -1L, ms != null, System.currentTimeMillis(),
-                        if (ms != null && cand.startsWith("http://")) prefix else "",
-                    )
-                    if (ms != null) {
-                        performSwitch(cand, "failover")
-                        break
+                val candidates = routeBook.candidatesFor(active, prefix)
+                // Race verified alternatives; do not wait for a blackholed route.
+                coroutineScope {
+                    val results = Channel<Pair<String, Long?>>(candidates.size.coerceAtLeast(1))
+                    val jobs = candidates.map { candidate ->
+                        launch { results.send(candidate to probeOnce(candidate, token, device)) }
+                    }
+                    try {
+                        repeat(candidates.size) {
+                            val (cand, ms) = results.receive()
+                            if (_state.value.token != token || _state.value.base != active ||
+                                _state.value.device?.id != device || _state.value.connected) return@coroutineScope
+                            routeBook.record(
+                                cand, ms ?: -1L, ms != null, System.currentTimeMillis(),
+                                if (ms != null && cand.startsWith("http://")) prefix else "",
+                            )
+                            if (ms != null) {
+                                performSwitch(cand, "failover")
+                                return@coroutineScope
+                            }
+                        }
+                    } finally {
+                        jobs.forEach { it.cancel() }
+                        results.cancel()
                     }
                 }
                 store.saveRoutes(routeBook.toJson())
@@ -765,22 +800,15 @@ class BridgeRepository(context: Context) {
         )
         Log.i(TAG, "route $tag → ${verdict.kind} ${verdict.base ?: ""} (active=${routeBook.msOf(active) ?: "?"}ms streak=$failStreak)")
         if (verdict.kind != RoutePlan.Kind.UPGRADE) return
-        if (s.running || s.syncing) {
-            // 正忙：不打断正在跑的回合；等闲下来再切（最多等 90 秒）。
-            val decidedFrom = active
-            scope.launch {
-                repeat(6) {
-                    delay(15_000)
-                    if (_state.value.base.trimEnd('/') != decidedFrom) return@launch
-                    if (!_state.value.running && !_state.value.syncing) {
-                        performSwitch(verdict.base!!, "upgrade")
-                        return@launch
-                    }
-                }
+        if (s.running || s.syncing || s.sending || s.transferSending || s.questionBusy.isNotBlank()) return
+        val token = s.token
+        scope.launch {
+            val now = _state.value
+            if (now.token == token && now.base.trimEnd('/') == active && now.connected &&
+                !now.running && !now.syncing && !now.sending && !now.transferSending && now.questionBusy.isBlank()) {
+                performSwitch(verdict.base!!, "upgrade")
             }
-            return
         }
-        scope.launch { performSwitch(verdict.base!!, "upgrade") }
     }
 
     /** 执行换线：持久化 + API + WS 一起切；hello since=lastSeq 会把缺口补齐。 */

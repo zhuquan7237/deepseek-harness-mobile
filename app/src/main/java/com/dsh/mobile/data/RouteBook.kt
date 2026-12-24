@@ -124,7 +124,11 @@ class RouteBook {
     fun bootBase(stored: String, currentWifiPrefix: String): String {
         val value = stored.trim().trimEnd('/')
         if (value.isEmpty()) return value
-        if (!value.startsWith("http://")) return preferDirect(value)
+        if (!value.startsWith("http://")) {
+            // Reuse the route that actually worked last time. A historical
+            // direct observation may be stale after changing networks.
+            return if (hostOf(value) == LEGACY_CF_HOST) Wire.relayCandidates(value).first() else value
+        }
         if (eligibleLanBase(currentWifiPrefix) == value) return value
         val remote = entries.values
             .filter { it.base.startsWith("https://") }
@@ -135,26 +139,6 @@ class RouteBook {
             )
             .firstOrNull()
         return remote?.base ?: value
-    }
-
-    /**
-     * 存的远端线落在 Cloudflare 上（`relay.zhuquan.xyz` 或旧的 `m.zhuquan.xyz`）时，
-     * 改用「同一设备挂载路径、近期成功过」的国内直连线启动。
-     *
-     * 不这么做的话，开机要先连一条 200ms 量级的 CF 线，再等后台探测（连上后若干秒）
-     * 才升级到 12ms 的直连，用户感受就是「打开就要等」。这里只用登记簿里已有的观测，
-     * 不发起新探测，不违反「选择本身不得拖慢连接」的设计红线。
-     */
-    private fun preferDirect(stored: String): String {
-        val host = hostOf(stored) ?: return stored
-        if (host != RELAY_CF_HOST && host != LEGACY_CF_HOST) return stored
-        val path = pathOf(stored)
-        val direct = entries.values
-            .filter {
-                it.ok && it.ms >= 0 && hostOf(it.base) == RELAY_CN_HOST && pathOf(it.base) == path
-            }
-            .minByOrNull { it.ms }
-        return direct?.base ?: Wire.relayCandidates(stored).first()
     }
 
     private fun hostOf(base: String): String? =

@@ -71,34 +71,34 @@ class RouteBookTest {
     }
 
     @Test
-    fun bootPrefersDirectOverCloudflareRelay() {
+    fun bootRetainsLastWorkingRelayEvenWithHistoricalDirect() {
         val book = RouteBook()
         book.record(cn, 32L, true, 1000L)
         book.record(relay, 210L, true, 1001L)
         // 存的是 CF 线：开机直接用同设备路径的国内直连，别先连 210ms 再等后台升级。
-        assertEquals(cn, book.bootBase(relay, ""))
+        assertEquals(relay, book.bootBase(relay, ""))
     }
 
     @Test
-    fun bootMigratesLegacyCloudflareWhenNoDirectRecord() {
+    fun bootKeepsRelayWhenNoDirectRecord() {
         val book = RouteBook()
         book.record(relay, 210L, true, 1001L)
-        assertEquals(nav, book.bootBase(relay, ""))
+        assertEquals(relay, book.bootBase(relay, ""))
     }
 
     @Test
     fun bootDoesNotCrossDevicePaths() {
         val book = RouteBook()
         book.record("https://cn.zhuquan.xyz:8443/m/OTHERDEVICEKEY", 20L, true, 1000L)
-        assertEquals(nav, book.bootBase(relay, ""))
+        assertEquals(relay, book.bootBase(relay, ""))
     }
 
     @Test
-    fun bootLegacyCloudflareHostAlsoSwitchesToDirect() {
+    fun bootLegacyCloudflareHostUsesSameMountNav() {
         val book = RouteBook()
         val legacy = "https://m.zhuquan.xyz/m/fixture-device-20261224"
         book.record(cn, 28L, true, 1000L)
-        assertEquals(cn, book.bootBase(legacy, ""))
+        assertEquals(nav, book.bootBase(legacy, ""))
     }
 
     @Test
@@ -106,7 +106,7 @@ class RouteBookTest {
         val book = RouteBook()
         book.record(cn, -1L, false, 1000L)
         // 直连线最近探测失败：不拿它当开机首选。
-        assertEquals(nav, book.bootBase(relay, ""))
+        assertEquals(relay, book.bootBase(relay, ""))
     }
 
     @Test
